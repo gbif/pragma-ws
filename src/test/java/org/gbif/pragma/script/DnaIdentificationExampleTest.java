@@ -1,0 +1,113 @@
+package org.gbif.pragma.script;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.core.io.ClassPathResource;
+
+/**
+ * What the dna-identification.js cases are expected to decide.
+ *
+ * <p>{@link ExamplesManifestTest} only checks that every case runs; this checks that each one
+ * still reaches the answer its label claims. All four fixtures are real GBIF occurrences searched
+ * against the real reference index, so these are also a regression test on the selection rule
+ * itself.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class DnaIdentificationExampleTest {
+
+  private static final String EXAMPLES = "static/examples/";
+
+  @Autowired TestRestTemplate http;
+  @Autowired ObjectMapper mapper;
+
+  private static String source(String path) throws IOException {
+    try (InputStream in = new ClassPathResource(EXAMPLES + path).getInputStream()) {
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  /** Runs dna-identification.js over one named case's fixtures. */
+  private JsonNode resolve(String name) throws IOException {
+    ScriptRequest request =
+        new ScriptRequest(
+            source("dna-identification.js"),
+            mapper.readTree(source("dna/" + name + ".occurrence.json")),
+            mapper.readTree(source("dna/context.json")),
+            mapper.readTree(source("dna/" + name + ".hits.json")),
+            2000L);
+    ScriptResponse res = http.postForObject("/api/scripts/execute", request, ScriptResponse.class);
+    assertThat(res.success()).as("%s failed: %s", name, res.error()).isTrue();
+    return res.result();
+  }
+
+  @Test
+  void genesDisagreeingBelowGenusDemoteToGenus() throws IOException {
+    JsonNode out = resolve("multigene-conflict");
+    JsonNode c = out.get("classification");
+
+    assertThat(c.get("taxonRank").asText()).isEqualTo("genus");
+    assertThat(c.get("scientificName").asText()).isEqualTo("Camponotus");
+    assertThat(c.has("species")).isFalse(); // ranks below the consensus are cleared
+
+    // COI said Camponotus repens, 12S said C. grandidieri.
+    assertThat(out.at("/diagnostics/demotedTo/rank").asText()).isEqualTo("genus");
+    assertThat(out.at("/diagnostics/selectedTargetGene").asText()).isEqualTo("COI");
+
+    // The regression the consensus walk is easy to get wrong: BOLD states no domain and
+    // MIDORI no kingdom, phylum, class or order, and empty ranks must not read as
+    // disagreement and collapse the answer to domain.
+    assertThat(c.get("kingdom").asText()).isEqualTo("Animalia");
+    assertThat(c.get("family").asText()).isEqualTo("Formicidae");
+  }
+
+  @Test
+  void aSingleUncontradictedGeneKeepsItsSpeciesCall() throws IOException {
+    JsonNode c = resolve("single-gene").get("classification");
+
+    assertThat(c.get("taxonRank").asText()).isEqualTo("species");
+    assertThat(c.get("scientificName").asText()).isEqualTo("Camponotus repens");
+  }
+
+  @Test
+  void aGeneWithNoReferenceCoverageIsUnclassifiedRatherThanWrong() throws IOException {
+    JsonNode out = resolve("no-reference-coverage");
+
+    assertThat(out.get("classification").isNull()).isTrue();
+    assertThat(out.at("/diagnostics/reason").asText()).isEqualTo("NO_MATCHES");
+    // Searched and found nothing is not the same as never searched.
+    assertThat(out.at("/diagnostics/sequencesConsidered").asInt()).isEqualTo(1);
+  }
+
+  @Test
+  void twoSpeciesTiedOnOneSequenceDemoteToTheirGenus() throws IOException {
+    JsonNode out = resolve("species-tie");
+    JsonNode c = out.get("classification");
+
+    // Clupea harengus and C. pallasii both at 98.5% with two differences each.
+    assertThat(c.get("taxonRank").asText()).isEqualTo("genus");
+    assertThat(c.get("scientificName").asText()).isEqualTo("Clupea");
+    assertThat(out.at("/diagnostics/perSequence/0/tiedReferenceCount").asInt()).isEqualTo(2);
+
+    // The tie width is a lower bound: vsearch truncated the hits at --maxhits 100.
+    assertThat(out.at("/diagnostics/perSequence/0/hitCount").asInt()).isEqualTo(100);
+  }
+
+  @Test
+  void referenceHeadersKeepUnderscoresInDatasetNames() throws IOException {
+    JsonNode out = resolve("multigene-conflict");
+
+    // dataset and targetGene are identifiers, so the underscore-to-space conversion that
+    // the other header fields need must not be applied to them.
+    assertThat(out.at("/diagnostics/perSequence/0/dataset").asText()).isEqualTo("boldistilled_coi");
+    assertThat(out.at("/diagnostics/perSequence/1/dataset").asText()).isEqualTo("midori2_12s");
+  }
+}

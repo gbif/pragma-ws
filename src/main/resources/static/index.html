@@ -41,25 +41,19 @@
     #status { font-weight: 600; }
     #status.ok { color: var(--ok); } #status.err { color: var(--err); }
     .hint { color: var(--muted); font-size: 12px; padding: 6px 10px; }
+    .note { color: var(--muted); font-size: 13px; margin: 0; padding: 10px 16px;
+            border-bottom: 1px solid var(--border); background: var(--panel); }
   </style>
 </head>
 <body>
 <header>
   <h1>Pragma script runner</h1>
-  <label>Example
-    <select id="example">
-      <option value="">—</option>
-      <option value="validate.js">validate.js</option>
-      <option value="normalize.js">normalize.js</option>
-      <option value="async.js">async.js</option>
-      <option value="sequence-resolver.js">sequence-resolver.js</option>
-      <option value="infinite-loop.js">infinite-loop.js</option>
-      <option value="sandbox-escape.js">sandbox-escape.js</option>
-    </select>
-  </label>
+  <label>Example <select id="example"></select></label>
+  <label>Case <select id="case"></select></label>
   <label>Timeout (ms) <input id="timeout" type="number" value="1000" min="1"></label>
   <button id="run" title="Ctrl/⌘ + Enter">Run</button>
 </header>
+<p id="caseNote" class="note" hidden></p>
 <main>
   <div class="col">
     <section>
@@ -98,10 +92,52 @@
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
-  const text = (url) => fetch(url).then((r) => r.text());
+  const text = (url) => fetch(url).then((r) => {
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    return r.text();
+  });
 
-  async function loadExample(name) {
-    if (name) $('script').value = await text('examples/' + name);
+  // examples/examples.json lists the scripts and, per script, the cases each of
+  // which names its own occurrence, context and hits.
+  let examples = [];
+
+  const option = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    return o;
+  };
+
+  const selectedExample = () => examples.find((e) => e.script === $('example').value);
+
+  /** Loads a script and rebuilds the case list, then loads the first case. */
+  async function loadExample(script) {
+    const example = examples.find((e) => e.script === script);
+    if (!example) return;
+    $('script').value = await text('examples/' + example.script);
+
+    $('case').replaceChildren(
+      ...example.cases.map((c, i) => option(String(i), c.label)));
+    $('case').disabled = example.cases.length < 2;
+    $('case').value = '0';
+    await loadCase(0);
+  }
+
+  /** Loads one case's occurrence, context and hits into the panels. */
+  async function loadCase(index) {
+    const example = selectedExample();
+    const c = example && example.cases[index];
+    if (!c) return;
+
+    const [occurrence, context, hits] = await Promise.all(
+      [c.occurrence, c.context, c.hits].map((f) => text('examples/' + f)));
+    $('occurrence').value = occurrence;
+    $('context').value = context;
+    $('hits').value = hits;
+    if (c.timeoutMs) $('timeout').value = c.timeoutMs;
+
+    $('caseNote').textContent = c.description || '';
+    $('caseNote').hidden = !c.description;
   }
 
   function parseJson(id) {
@@ -154,6 +190,7 @@
   }
 
   $('example').addEventListener('change', (e) => loadExample(e.target.value));
+  $('case').addEventListener('change', (e) => loadCase(Number(e.target.value)));
   $('run').addEventListener('click', run);
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
@@ -167,11 +204,15 @@
   }
 
   (async () => {
-    $('occurrence').value = await text('examples/occurrence.json');
-    $('context').value = await text('examples/context.json');
-    $('hits').value = await text('examples/hits.json');
-    $('example').value = 'validate.js';
-    await loadExample('validate.js');
+    try {
+      examples = JSON.parse(await text('examples/examples.json'));
+    } catch (e) {
+      return show('· could not load examples', 'err', e.message);
+    }
+    $('example').replaceChildren(
+      ...examples.map((e) => option(e.script, e.label || e.script)));
+    $('example').value = examples[0].script;
+    await loadExample(examples[0].script);
   })();
 </script>
 </body>

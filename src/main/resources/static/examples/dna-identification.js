@@ -1,0 +1,340 @@
+// Resolves a DNA-derived identification for one occurrence from its vsearch hits.
+//
+// Pragma contract: `occurrence` (editable), `context` and `hits` (read-only).
+// Returns { gbifID, classification, diagnostics }; `classification` is null when
+// nothing could be identified. The returned object is authoritative — the copy
+// written onto occurrence.dnaClassification is a convenience for the runner's
+// "occurrence after script" view.
+//
+// `hits` is the Iceberg hits table for THIS occurrence's sequences: the columns of
+// org.gbif.vsearch.Hit plus the 23 reference-header fields atomised into columns
+// (gbif/gbif-spark-batch#21), with `target` kept whole. A sequence that was
+// searched and matched nothing still gets one row, with a null target.
+//
+// Two layers, deliberately kept apart:
+//   1. pickBestMatch — per sequence. Ported from node-server/pickBestMatch.mjs;
+//      keep the block below in step with that file.
+//   2. compileClassification — per occurrence. Combines the per-sequence results
+//      using the target genes the publisher asserted. This is the new logic.
+
+// ─── Layer 1: pickBestMatch ──────────────────────────────────────────────────
+// Ported from node-server/pickBestMatch.mjs. The only intended change is that
+// the three tie windows are read from context instead of being module constants,
+// so they can be tuned without editing the script. Any other difference is a bug.
+
+const DEFAULTS = {
+  tieIdentityWindow: 0.5,
+  tieQcovWindow: 10,
+  tieMismatchWindow: 0,
+  topN: 5,
+  rankOrder: ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'],
+};
+
+/**
+ * Select the top vsearch matches for one query sequence.
+ *
+ * Matches are ranked by identity, then query coverage. If the hits tied with the
+ * best one span more than one species, a synthesized consensus match is prepended
+ * naming the deepest rank at which the tied hits agree. The real hits follow it,
+ * so the evidence stays available.
+ */
+function pickBestMatch(queryId, matches, cfg) {
+  const ranked = [...matches].sort((a, b) => (b.identity - a.identity) || (b.qcovs - a.qcovs));
+  if (ranked.length === 0) return [];
+
+  const top = ranked.slice(0, cfg.topN);
+  const tied = tiedWithBest(ranked, cfg);
+  const species = distinct(tied, 'species');
+
+  // One species among the tied hits: the identification is as deep as it looks.
+  if (species.size <= 1) return top;
+
+  const consensus = consensusOf(tied, cfg.rankOrder);
+  if (!consensus || consensus.rank === 'species') return top;
+
+  return [consensusMatch(ranked[0], consensus, tied, species, cfg), ...top.slice(0, cfg.topN - 1)];
+}
+
+/**
+ * The hits close enough to the best one to count as tied with it.
+ *
+ * Three independent gates, each of which may only ever narrow the tie: identity
+ * (a backstop, and the sole test when mismatch counts are absent), coverage (so a
+ * short partial alignment cannot join the tie and drag the consensus up), and
+ * differences (the primary test).
+ *
+ * Counting differences rather than comparing percentages is the only way to be
+ * right at more than one query length: 0.5 percentage points is one mismatch at
+ * 195 bp, two at 390 bp and a third of a mismatch at 80 bp, and this selector
+ * sees all three in one run.
+ */
+function tiedWithBest(ranked, cfg) {
+  const best = ranked[0];
+  const bestDiffs = differences(best);
+
+  return ranked.filter((m) => {
+    if ((best.identity - m.identity) > cfg.tieIdentityWindow) return false;
+
+    const b = Number(best.qcovs);
+    const v = Number(m.qcovs);
+    const comparableCoverage = Number.isFinite(b) && Number.isFinite(v) && b >= 0 && v >= 0;
+    if (comparableCoverage && v < b - cfg.tieQcovWindow) return false;
+
+    const diffs = differences(m);
+    if (bestDiffs !== null && diffs !== null
+        && (diffs - bestDiffs) > cfg.tieMismatchWindow) return false;
+
+    return true;
+  });
+}
+
+/**
+ * How far a match is from the query, in alignment differences: mismatches plus
+ * gap openings. An indel is a real difference, so a hit carrying one is not tied
+ * with a hit that aligns gap-free.
+ *
+ * Returns null when the match carries no usable mismatch count, which puts the
+ * pair back on the identity window rather than guessing.
+ */
+function differences(m) {
+  const mismatches = Number(m.mismatches);
+  if (!Number.isFinite(mismatches) || mismatches < 0) return null;
+  const gaps = Number(m.gapOpenings);
+  return mismatches + (Number.isFinite(gaps) && gaps > 0 ? gaps : 0);
+}
+
+/**
+ * The deepest rank at which every member that *states* a value agrees.
+ *
+ * Absent ranks are skipped, not treated as disagreement. This is not a nicety:
+ * MIDORI headers fill family/genus/species but leave kingdom, phylum, class and
+ * order empty, while BOLD fills kingdom down to species but leaves domain empty.
+ * A rule that stopped at the first rank without a unanimous value would stop at
+ * the first of those gaps and demote everything to domain.
+ */
+function consensusOf(members, rankOrder) {
+  let deepest = null;
+  for (const rank of rankOrder) {
+    const values = distinct(members, rank);
+    if (values.size === 1) deepest = { rank, name: [...values][0] };
+    else if (values.size > 1) break;   // size 0 = rank absent everywhere: skip
+  }
+  return deepest;
+}
+
+/** Distinct non-empty values of one rank field across matches. */
+function distinct(matches, rank) {
+  return new Set(
+    matches
+      .map((m) => (typeof m[rank] === 'string' ? m[rank].trim() : m[rank]))
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Build the consensus match that replaces an arbitrary tie-break. Shaped like a
+ * real match so consumers need no change: the ranks below the consensus are
+ * cleared so no species leaks through, while identity, coverage, dataset and
+ * target gene stay the best hit's — they describe the alignment that was found,
+ * which is unchanged by naming it more cautiously.
+ */
+function consensusMatch(best, consensus, tied, species, cfg) {
+  const out = { ...best };
+
+  for (const rank of cfg.rankOrder.slice(cfg.rankOrder.indexOf(consensus.rank) + 1)) {
+    out[rank] = '';
+  }
+  if ('higherClassification' in out) out.higherClassification = '';
+
+  out.scientificName = consensus.name;
+  out.taxonRank = consensus.rank;
+
+  // How much was given up, so a 2-species tie can be told from a 19-species one.
+  out.tiedSpeciesCount = species.size;
+  out.tiedGeneraCount = distinct(tied, 'genus').size;
+  out.tiedReferenceCount = tied.length;
+  out.demotedFrom = (typeof best.species === 'string' && best.species.trim()) || best.scientificName;
+
+  return out;
+}
+
+// ─── Adapter: Iceberg hit rows → match objects ───────────────────────────────
+
+/**
+ * The hits table and pickBestMatch disagree on two column names: the table
+ * follows vsearch's userfields (`qcov`, `gapOpens`) and pickBestMatch follows
+ * blast6out (`qcovs`, `gapOpenings`). Everything else passes through, including
+ * the atomised rank columns.
+ */
+function toMatch(hit) {
+  return Object.assign({}, hit, {
+    qcovs: hit.qcov,
+    gapOpenings: hit.gapOpens,
+  });
+}
+
+/** Group hit rows by sequence, dropping the null-target "searched, no match" rows. */
+function hitsBySequence(hits) {
+  const bySeq = new Map();
+  for (const hit of hits) {
+    const id = hit.nucleotideSequenceID;
+    if (!bySeq.has(id)) bySeq.set(id, []);
+    if (hit.target != null) bySeq.get(id).push(toMatch(hit));
+  }
+  return bySeq;
+}
+
+// ─── Layer 2: per-occurrence synthesis ───────────────────────────────────────
+
+/** Sequences worth looking up: a sequence id, and not flagged invalid. */
+function usableSequences(occurrence) {
+  const entries = occurrence.nucleotideSequence;
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((e) => e.nucleotideSequenceID && e.invalid !== true);
+}
+
+/**
+ * Which gene-priority list applies. The group is taken from the kingdom named by
+ * any sequence's winning match — reference sources differ in which ranks they
+ * fill, so the first one that states a kingdom decides, and the default list is
+ * used when none does.
+ */
+function priorityListFor(perSequence, genePriority) {
+  for (const entry of perSequence) {
+    const kingdom = entry.topMatches[0].kingdom;
+    if (kingdom && genePriority.byKingdom && genePriority.byKingdom[kingdom]) {
+      return { group: kingdom, genes: genePriority.byKingdom[kingdom] };
+    }
+  }
+  return { group: null, genes: genePriority.default || [] };
+}
+
+/** Position of a gene in the priority list; unlisted and absent genes sort last. */
+function priorityIndex(targetGene, genes) {
+  if (!targetGene) return Number.MAX_SAFE_INTEGER;
+  const want = String(targetGene).toLowerCase();
+  // The occurrence carries the GBIF vocabulary concept (COI,
+  // SSU_rRNA_12S_mitochondrial) while reference headers are lowercased, so gene
+  // names are only ever compared case-insensitively.
+  const i = genes.findIndex((g) => String(g).toLowerCase() === want);
+  return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+}
+
+/**
+ * Compile one classification from the per-sequence results.
+ *
+ * Rule "priority-then-demote": order the sequences by the priority of the gene
+ * the publisher asserted, then by identity; the first one proposes the
+ * identification. If another sequence's winner contradicts it, the proposal is
+ * demoted to the deepest rank on which all the sequences agree, rather than
+ * picking a winner between two genes that disagree. Rule "priority" skips the
+ * demotion and lets the highest-priority gene stand alone.
+ */
+function compileClassification(perSequence, cfg) {
+  const { group, genes } = priorityListFor(perSequence, cfg.multiSequence.genePriority);
+
+  const ordered = [...perSequence].sort((a, b) =>
+    (priorityIndex(a.targetGene, genes) - priorityIndex(b.targetGene, genes))
+    || (b.topMatches[0].identity - a.topMatches[0].identity));
+
+  const winner = ordered[0];
+  let best = winner.topMatches[0];
+  let demotedTo = null;
+
+  const winners = ordered.map((e) => e.topMatches[0]);
+  const speciesAcross = distinct(winners, 'species');
+
+  if (cfg.multiSequence.rule === 'priority-then-demote'
+      && ordered.length > 1 && speciesAcross.size > 1) {
+    const consensus = consensusOf(winners, cfg.rankOrder);
+    if (consensus && consensus.rank !== 'species') {
+      best = consensusMatch(best, consensus, winners, speciesAcross, cfg);
+      demotedTo = consensus;
+    }
+  }
+
+  const cls = { scientificName: best.scientificName, taxonRank: best.taxonRank };
+  for (const rank of cfg.rankOrder) {
+    if (rank !== 'domain' && best[rank]) cls[rank] = best[rank];
+  }
+
+  const perSeqRemarks = ordered
+    .map((e) => `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
+      + `${e.topMatches[0].scientificName} at ${e.topMatches[0].identity}% identity, `
+      + `${e.topMatches[0].qcovs}% coverage, from ${e.topMatches[0].dataset}`)
+    .join('; ');
+
+  cls.remarks = demotedTo
+    ? `${ordered.length} sequences matched and disagreed below ${demotedTo.rank}; `
+      + `demoted to ${demotedTo.rank} ${demotedTo.name}. Matches: [${perSeqRemarks}]`
+    : `${ordered.length} sequence(s) matched; `
+      + `selected ${winner.targetGene || 'the only gene present'}`
+      + `${group ? ` by ${group} gene priority` : ''}. Matches: [${perSeqRemarks}]`;
+
+  return {
+    classification: cls,
+    diagnostics: {
+      selectorVersion: cfg.selectorVersion,
+      taxonGroup: group,
+      genePriority: genes,
+      selectedSequenceID: winner.nucleotideSequenceID,
+      selectedTargetGene: winner.targetGene,
+      demotedTo,
+      perSequence: ordered.map((e) => ({
+        nucleotideSequenceID: e.nucleotideSequenceID,
+        targetGene: e.targetGene,
+        scientificName: e.topMatches[0].scientificName,
+        taxonRank: e.topMatches[0].taxonRank,
+        identity: e.topMatches[0].identity,
+        qcov: e.topMatches[0].qcovs,
+        dataset: e.topMatches[0].dataset,
+        hitCount: e.hitCount,
+        tiedReferenceCount: e.topMatches[0].tiedReferenceCount ?? null,
+      })),
+    },
+  };
+}
+
+// ─── Entry point ─────────────────────────────────────────────────────────────
+
+function run(occurrence, context, hits) {
+  const cfg = Object.assign({}, DEFAULTS, (context && context.sequence) || {});
+  cfg.multiSequence = Object.assign(
+    { rule: 'priority-then-demote', genePriority: { default: [], byKingdom: {} } },
+    cfg.multiSequence || {}
+  );
+
+  const sequences = usableSequences(occurrence);
+  const bySeq = hitsBySequence(hits || []);
+
+  const perSequence = [];
+  for (const seq of sequences) {
+    const matches = bySeq.get(seq.nucleotideSequenceID) || [];
+    const topMatches = pickBestMatch(seq.nucleotideSequenceID, matches, cfg);
+    if (topMatches.length > 0) {
+      perSequence.push({
+        nucleotideSequenceID: seq.nucleotideSequenceID,
+        targetGene: seq.targetGene || null,
+        hitCount: matches.length,
+        topMatches,
+      });
+    }
+  }
+
+  if (perSequence.length === 0) {
+    occurrence.dnaClassification = null;
+    return {
+      gbifID: occurrence.gbifID ?? null,
+      classification: null,
+      diagnostics: {
+        selectorVersion: cfg.selectorVersion,
+        reason: sequences.length === 0 ? 'NO_USABLE_SEQUENCES' : 'NO_MATCHES',
+        sequencesConsidered: sequences.length,
+      },
+    };
+  }
+
+  const { classification, diagnostics } = compileClassification(perSequence, cfg);
+  occurrence.dnaClassification = classification;
+  return { gbifID: occurrence.gbifID ?? null, classification, diagnostics };
+}

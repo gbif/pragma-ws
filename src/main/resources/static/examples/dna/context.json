@@ -1,0 +1,65 @@
+{
+  "now": "2026-12-09",
+  "sequence": {
+    "selectorVersion": "pickBestMatch/2026-12-09",
+    "tieMismatchWindow": 0,
+    "tieIdentityWindow": 0.5,
+    "tieQcovWindow": 10,
+    "topN": 5,
+    "rankOrder": [
+      "domain",
+      "kingdom",
+      "phylum",
+      "class",
+      "order",
+      "family",
+      "genus",
+      "species"
+    ],
+    "multiSequence": {
+      "rule": "priority-then-demote",
+      "genePriority": {
+        "default": [
+          "COI",
+          "ITS_region",
+          "SSU_rRNA_16S_prokaryotic"
+        ],
+        "byKingdom": {
+          "Animalia": [
+            "COI",
+            "CytB",
+            "LSU_rRNA_16S_mitochondrial",
+            "SSU_rRNA_12S_mitochondrial",
+            "SSU_rRNA_18S_eukaryotic"
+          ],
+          "Fungi": [
+            "ITS_region",
+            "ITS2",
+            "SSU_rRNA_18S_eukaryotic",
+            "COI"
+          ],
+          "Plantae": [
+            "rbcL",
+            "matK",
+            "ITS_region",
+            "ITS2"
+          ],
+          "Bacteria": [
+            "SSU_rRNA_16S_prokaryotic"
+          ],
+          "Archaea": [
+            "SSU_rRNA_16S_prokaryotic"
+          ],
+          "Chromista": [
+            "SSU_rRNA_18S_eukaryotic",
+            "COI"
+          ],
+          "Protozoa": [
+            "SSU_rRNA_18S_eukaryotic",
+            "COI"
+          ]
+        }
+      }
+    }
+  }
+}

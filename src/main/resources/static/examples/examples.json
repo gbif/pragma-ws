@@ -1,0 +1,111 @@
+[
+  {
+    "script": "validate.js",
+    "label": "validate.js — quality checks",
+    "cases": [
+      {
+        "label": "Clean record",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json"
+      }
+    ]
+  },
+  {
+    "script": "normalize.js",
+    "label": "normalize.js — changes the occurrence in place",
+    "cases": [
+      {
+        "label": "Record needing tidying",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json"
+      }
+    ]
+  },
+  {
+    "script": "async.js",
+    "label": "async.js — async run() with await",
+    "cases": [
+      {
+        "label": "Default record",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json"
+      }
+    ]
+  },
+  {
+    "script": "sequence-resolver.js",
+    "label": "sequence-resolver.js — lowest agreeing rank above thresholds",
+    "cases": [
+      {
+        "label": "Puma concolor sample",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json"
+      }
+    ]
+  },
+  {
+    "script": "dna-identification.js",
+    "label": "dna-identification.js — identification from an occurrence's sequences",
+    "cases": [
+      {
+        "label": "Two genes disagree → demoted to genus",
+        "description": "A Madagascan ant (GBIF 1413807517) with COI, 12S and H3. COI says Camponotus repens, 12S says C. grandidieri, so the identification drops to the genus they agree on. The two reference sources also have complementary gaps — BOLD states no domain, MIDORI no kingdom, phylum, class or order — which a naive consensus walk would collapse to domain.",
+        "occurrence": "dna/multigene-conflict.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/multigene-conflict.hits.json"
+      },
+      {
+        "label": "One gene → resolved to species",
+        "description": "The same record reduced to its COI sequence. Nothing contradicts it, so it keeps the species call, which is the one the publisher made.",
+        "occurrence": "dna/single-gene.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/single-gene.hits.json"
+      },
+      {
+        "label": "Gene with no reference coverage → unclassified",
+        "description": "The same record reduced to its H3 sequence. H3 is a real target gene, but the reference database has no H3 at all, so the hit row carries a null target: searched, nothing matched. The result is a null classification with reason NO_MATCHES, which must stay distinguishable from a failure.",
+        "occurrence": "dna/no-reference-coverage.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/no-reference-coverage.hits.json"
+      },
+      {
+        "label": "Two species tied on one sequence → demoted to genus",
+        "description": "A real Wadden Sea eDNA ASV (GBIF 5866134176), 195 bp of MiMammal 12S that the publisher called Clupea harengus. Clupea harengus and the North Pacific C. pallasii both match at 98.5% identity with two differences each — nothing separates them, so genus is the honest answer. One ASV in 51 from that dataset behaves this way. The hits are also truncated at vsearch's --maxhits 100, so the reported tie width is a lower bound. Note also that taxonGroup comes out null: the gene-priority table is keyed on the kingdom stated by the best reference, and MIDORI headers leave kingdom empty, so a MIDORI-only match falls back to the default gene list even though the occurrence itself says Animalia.",
+        "occurrence": "dna/species-tie.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/species-tie.hits.json"
+      }
+    ]
+  },
+  {
+    "script": "infinite-loop.js",
+    "label": "infinite-loop.js — the execution limits stopping a runaway script",
+    "cases": [
+      {
+        "label": "Runaway loop (expected to fail)",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json",
+        "expect": "error",
+        "timeoutMs": 300
+      }
+    ]
+  },
+  {
+    "script": "sandbox-escape.js",
+    "label": "sandbox-escape.js — Java access is blocked",
+    "cases": [
+      {
+        "label": "Attempted escape (expected to fail)",
+        "occurrence": "occurrence.json",
+        "context": "context.json",
+        "hits": "hits.json",
+        "expect": "error"
+      }
+    ]
+  }
+]
