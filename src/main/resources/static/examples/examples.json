@@ -52,32 +52,39 @@
     "label": "dna-identification.js — identification from an occurrence's sequences",
     "cases": [
       {
-        "label": "Two genes disagree → demoted to genus",
-        "description": "A Madagascan ant (GBIF 1413807517) with COI, 12S and H3. COI says Camponotus repens, 12S says C. grandidieri, so the identification drops to the genus they agree on. The two reference sources also have complementary gaps — BOLD states no domain, MIDORI no kingdom, phylum, class or order — which a naive consensus walk would collapse to domain.",
-        "occurrence": "dna/multigene-conflict.occurrence.json",
+        "label": "Neither gene reaches species → capped at genus",
+        "description": "A Madagascan ant (GBIF 1413807517) with COI, 12S and H3. COI's best hit is Camponotus repens at 96.8% and 12S's is C. grandidieri at 93.1% — different species, but neither identity supports a species call at all, so each is capped at the rank it does support. Both then say genus Camponotus, and they agree. Reporting this as a disagreement, which an earlier version did, described a conflict that never happened: COI's hits are 13/14 Camponotus and 12S's are 23/23. Note the cost, though — the species COI proposed is the one the publisher asserted, so the floor also discards a call that is right here.",
+        "occurrence": "dna/multigene.occurrence.json",
         "context": "dna/context.json",
-        "hits": "dna/multigene-conflict.hits.json"
+        "hits": "dna/multigene.hits.json"
       },
       {
-        "label": "One gene → resolved to species",
-        "description": "The same record reduced to its COI sequence. Nothing contradicts it, so it keeps the species call, which is the one the publisher made.",
+        "label": "Clean match → species",
+        "description": "A Wadden Sea eDNA ASV (GBIF 5866098987), 172 bp of MiFish 12S matching Clupea harengus at 100% identity over the whole query, with no rival species. Nothing is capped and nothing ties, so the species call stands — and it is the one the publisher made. 22 of the 51 distinct C. harengus sequences in that dataset behave this way.",
+        "occurrence": "dna/clean-species.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/clean-species.hits.json"
+      },
+      {
+        "label": "Two species tied on one sequence → genus",
+        "description": "Another ASV from the same dataset (GBIF 5866134176), 195 bp of MiMammal 12S. C. harengus and the North Pacific C. pallasii both match at 98.5% with two differences each. 98.5% clears the 98% floor for this marker, so this call is above species because two references are indistinguishable, not because the evidence is weak — the two reasons stay distinguishable in the diagnostics. Exactly one ASV in 51 behaves this way. The hits are also truncated at vsearch's --maxhits 100, so the reported tie width is a lower bound.",
+        "occurrence": "dna/species-tie.occurrence.json",
+        "context": "dna/context.json",
+        "hits": "dna/species-tie.hits.json"
+      },
+      {
+        "label": "One gene, below its floor → genus",
+        "description": "The ant record reduced to its COI sequence. Nothing contradicts it and nothing ties, but 96.8% is under the 97% COI floor, so it is capped at genus Camponotus.",
         "occurrence": "dna/single-gene.occurrence.json",
         "context": "dna/context.json",
         "hits": "dna/single-gene.hits.json"
       },
       {
         "label": "Gene with no reference coverage → unclassified",
-        "description": "The same record reduced to its H3 sequence. H3 is a real target gene, but the reference database has no H3 at all, so the hit row carries a null target: searched, nothing matched. The result is a null classification with reason NO_MATCHES, which must stay distinguishable from a failure.",
+        "description": "The ant record reduced to its H3 sequence. H3 is a real target gene, but the reference database has no H3 at all, so the hit row carries a null target: searched, nothing matched. The result is a null classification with reason NO_MATCHES, which must stay distinguishable from a failure.",
         "occurrence": "dna/no-reference-coverage.occurrence.json",
         "context": "dna/context.json",
         "hits": "dna/no-reference-coverage.hits.json"
-      },
-      {
-        "label": "Two species tied on one sequence → demoted to genus",
-        "description": "A real Wadden Sea eDNA ASV (GBIF 5866134176), 195 bp of MiMammal 12S that the publisher called Clupea harengus. Clupea harengus and the North Pacific C. pallasii both match at 98.5% identity with two differences each — nothing separates them, so genus is the honest answer. One ASV in 51 from that dataset behaves this way. The hits are also truncated at vsearch's --maxhits 100, so the reported tie width is a lower bound. Note also that taxonGroup comes out null: the gene-priority table is keyed on the kingdom stated by the best reference, and MIDORI headers leave kingdom empty, so a MIDORI-only match falls back to the default gene list even though the occurrence itself says Animalia.",
-        "occurrence": "dna/species-tie.occurrence.json",
-        "context": "dna/context.json",
-        "hits": "dna/species-tie.hits.json"
       }
     ]
   },

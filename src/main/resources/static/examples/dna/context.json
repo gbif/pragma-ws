@@ -60,6 +60,96 @@
           ]
         }
       }
+    },
+    "rankFloors": {
+      "note": "PROVISIONAL -- these values have not been agreed. There is no single authoritative cutoff: 97% for COI is convention rather than rule, and the right figure depends on the marker, the clade and how completely the reference database samples it. byKingdom is wired up but left empty; the taxon-group dimension still needs real values.",
+      "default": {
+        "species": 97,
+        "genus": 90,
+        "family": 85
+      },
+      "byGene": {
+        "COI": {
+          "default": {
+            "species": 97,
+            "genus": 90,
+            "family": 85
+          },
+          "byKingdom": {}
+        },
+        "CytB": {
+          "default": {
+            "species": 97,
+            "genus": 90,
+            "family": 85
+          },
+          "byKingdom": {}
+        },
+        "SSU_rRNA_12S_mitochondrial": {
+          "default": {
+            "species": 98,
+            "genus": 92,
+            "family": 86
+          },
+          "byKingdom": {}
+        },
+        "LSU_rRNA_16S_mitochondrial": {
+          "default": {
+            "species": 98,
+            "genus": 92,
+            "family": 86
+          },
+          "byKingdom": {}
+        },
+        "SSU_rRNA_16S_prokaryotic": {
+          "default": {
+            "species": 98.7,
+            "genus": 95,
+            "family": 89
+          },
+          "byKingdom": {}
+        },
+        "SSU_rRNA_18S_eukaryotic": {
+          "default": {
+            "species": 99.5,
+            "genus": 97,
+            "family": 93
+          },
+          "byKingdom": {}
+        },
+        "ITS_region": {
+          "default": {
+            "species": 98.5,
+            "genus": 94,
+            "family": 88
+          },
+          "byKingdom": {}
+        },
+        "ITS2": {
+          "default": {
+            "species": 98.5,
+            "genus": 94,
+            "family": 88
+          },
+          "byKingdom": {}
+        },
+        "rbcL": {
+          "default": {
+            "species": 99.5,
+            "genus": 97,
+            "family": 94
+          },
+          "byKingdom": {}
+        },
+        "matK": {
+          "default": {
+            "species": 99,
+            "genus": 96,
+            "family": 92
+          },
+          "byKingdom": {}
+        }
+      }
     }
   },
   "referenceDatasets": {

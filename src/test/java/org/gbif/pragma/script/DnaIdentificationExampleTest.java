@@ -50,16 +50,23 @@ class DnaIdentificationExampleTest {
   }
 
   @Test
-  void genesDisagreeingBelowGenusDemoteToGenus() throws IOException {
-    JsonNode out = resolve("multigene-conflict");
+  void neitherGeneReachesSpeciesAndBothAgreeOnTheGenus() throws IOException {
+    JsonNode out = resolve("multigene");
     JsonNode c = out.get("classification");
 
     assertThat(c.get("taxonRank").asText()).isEqualTo("genus");
     assertThat(c.get("scientificName").asText()).isEqualTo("Camponotus");
-    assertThat(c.has("species")).isFalse(); // ranks below the consensus are cleared
+    assertThat(c.has("species")).isFalse(); // ranks below the cap are cleared
 
-    // COI said Camponotus repens, 12S said C. grandidieri.
-    assertThat(out.at("/diagnostics/demotedTo/rank").asText()).isEqualTo("genus");
+    // COI's best hit is C. repens at 96.8% and 12S's is C. grandidieri at 93.1%.
+    // Each is capped at the rank its identity supports, and both then say
+    // Camponotus -- so they agree, and nothing was demoted for disagreeing.
+    assertThat(out.at("/diagnostics/demotedTo").isNull()).isTrue();
+    assertThat(c.get("remarks").asText()).contains("agreed at genus Camponotus");
+    assertThat(c.get("remarks").asText()).doesNotContain("disagreed");
+    assertThat(out.at("/diagnostics/perSequence/0/cappedFrom/name").asText())
+        .isEqualTo("Camponotus repens");
+    assertThat(out.at("/diagnostics/perSequence/0/cappedFrom/floor").asInt()).isEqualTo(97);
     assertThat(out.at("/diagnostics/selectedTargetGene").asText()).isEqualTo("COI");
 
     // The regression the consensus walk is easy to get wrong: BOLD states no domain and
@@ -70,11 +77,26 @@ class DnaIdentificationExampleTest {
   }
 
   @Test
-  void aSingleUncontradictedGeneKeepsItsSpeciesCall() throws IOException {
+  void aSingleGeneBelowItsFloorIsCappedAtGenus() throws IOException {
     JsonNode c = resolve("single-gene").get("classification");
 
+    // Nothing contradicts it and nothing ties; 96.8% is simply under the 97%
+    // floor for COI.
+    assertThat(c.get("taxonRank").asText()).isEqualTo("genus");
+    assertThat(c.get("scientificName").asText()).isEqualTo("Camponotus");
+  }
+
+  @Test
+  void aCleanMatchStillReachesSpecies() throws IOException {
+    JsonNode out = resolve("clean-species");
+    JsonNode c = out.get("classification");
+
+    // 100% over the whole query, one species, no tie: the floors must not stop
+    // a call the evidence does support.
     assertThat(c.get("taxonRank").asText()).isEqualTo("species");
-    assertThat(c.get("scientificName").asText()).isEqualTo("Camponotus repens");
+    assertThat(c.get("scientificName").asText()).isEqualTo("Clupea harengus");
+    assertThat(c.get("identity").asDouble()).isEqualTo(100.0);
+    assertThat(out.at("/diagnostics/perSequence/0/cappedFrom").isNull()).isTrue();
   }
 
   @Test
@@ -93,6 +115,9 @@ class DnaIdentificationExampleTest {
     JsonNode c = out.get("classification");
 
     // Clupea harengus and C. pallasii both at 98.5% with two differences each.
+    // 98.5% clears the 98% floor for this marker, so this is a tie rather than
+    // a cap -- the two reasons for landing above species stay distinguishable.
+    assertThat(out.at("/diagnostics/perSequence/0/cappedFrom").isNull()).isTrue();
     assertThat(c.get("taxonRank").asText()).isEqualTo("genus");
     assertThat(c.get("scientificName").asText()).isEqualTo("Clupea");
     assertThat(out.at("/diagnostics/perSequence/0/tiedReferenceCount").asInt()).isEqualTo(2);
@@ -103,7 +128,7 @@ class DnaIdentificationExampleTest {
 
   @Test
   void theClassificationCarriesItsEvidenceAndItsSource() throws IOException {
-    JsonNode c = resolve("multigene-conflict").get("classification");
+    JsonNode c = resolve("multigene").get("classification");
 
     assertThat(c.get("identity").asDouble()).isEqualTo(96.8);
     assertThat(c.get("qcovs").asDouble()).isEqualTo(100.0);
@@ -122,7 +147,7 @@ class DnaIdentificationExampleTest {
 
   @Test
   void referenceHeadersKeepUnderscoresInDatasetNames() throws IOException {
-    JsonNode out = resolve("multigene-conflict");
+    JsonNode out = resolve("multigene");
 
     // dataset and targetGene are identifiers, so the underscore-to-space conversion that
     // the other header fields need must not be applied to them.

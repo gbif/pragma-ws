@@ -1,0 +1,27 @@
+{
+  "gbifID": "5866098987",
+  "datasetKey": "5bb347b5-3e46-4da0-81d1-095a79c045d2",
+  "occurrenceID": "asv.35_EE0196_12s_mifish",
+  "basisOfRecord": "MACHINE_OBSERVATION",
+  "eventDate": "2023-04-21",
+  "countryCode": "DK",
+  "decimalLatitude": 55.531703,
+  "decimalLongitude": 8.341296,
+  "scientificName": "Clupea harengus Linnaeus, 1758",
+  "taxonRank": "SPECIES",
+  "kingdom": "Animalia",
+  "phylum": "Chordata",
+  "order": "Clupeiformes",
+  "family": "Clupeidae",
+  "genus": "Clupea",
+  "species": "Clupea harengus",
+  "nucleotideSequence": [
+    {
+      "nucleotideSequenceID": "asv9",
+      "targetGene": "SSU_rRNA_12S_mitochondrial",
+      "verbatimTargetGene": "12S",
+      "sequenceLength": 172,
+      "invalid": false
+    }
+  ]
+}

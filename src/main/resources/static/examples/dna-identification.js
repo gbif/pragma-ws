@@ -23,6 +23,11 @@
 // so they can be tuned without editing the script. Any other difference is a bug.
 
 const DEFAULTS = {
+  // Identity floors per rank. A match may only be asserted at a rank its
+  // identity clears; below that it is capped at a shallower one. Empty here so
+  // the script still runs against a context that predates them, in which case
+  // nothing is capped.
+  rankFloors: { default: {}, byGene: {} },
   // Reference-source metadata, keyed by the hit's `dataset` column. Generated
   // from datasets.yaml by build/build_context.py; empty here so the script still
   // runs against a context that predates it.
@@ -225,6 +230,75 @@ function priorityIndex(targetGene, genes) {
 }
 
 /**
+ * The identity floors that apply to a match, most specific winning.
+ *
+ * Gene first, then taxon group within it, because the identity that supports a
+ * species call is a property of the marker before it is one of the clade: 97%
+ * means something different on COI than on 18S, where congeners are routinely
+ * identical. Gene names are compared case-insensitively — the occurrence
+ * carries the GBIF vocabulary concept while reference headers are lowercased.
+ */
+function rankFloorsFor(targetGene, kingdom, rankFloors) {
+  const base = (rankFloors && rankFloors.default) || {};
+  const byGene = (rankFloors && rankFloors.byGene) || {};
+  const want = targetGene ? String(targetGene).toLowerCase() : null;
+  const key = want ? Object.keys(byGene).find((g) => g.toLowerCase() === want) : null;
+  if (!key) return base;
+  const gene = byGene[key] || {};
+  const group = kingdom && gene.byKingdom && gene.byKingdom[kingdom];
+  return Object.assign({}, base, gene.default || {}, group || {});
+}
+
+/**
+ * The deepest rank this match's identity actually supports.
+ *
+ * Ranks the reference does not state are skipped, as everywhere else in this
+ * file; a rank with no floor configured counts as supported, so an unconfigured
+ * gene changes nothing.
+ */
+function supportedRank(match, floors, rankOrder) {
+  const identity = Number(match.identity);
+  for (let i = rankOrder.length - 1; i >= 0; i--) {
+    const rank = rankOrder[i];
+    if (!match[rank]) continue;
+    const floor = floors[rank];
+    if (floor === undefined || floor === null) return rank;
+    if (Number.isFinite(identity) && identity >= floor) return rank;
+  }
+  return null;
+}
+
+/**
+ * Cap a match at the rank its identity supports, if that is shallower.
+ *
+ * This is separate from the tie rule and runs after it. A tie demotes because
+ * several references are indistinguishable from each other; a cap applies
+ * because the best reference is too far from the query for the rank it carries,
+ * however unanimous its neighbours are. Only ever shallower — a floor cannot
+ * promote a call.
+ */
+function capToSupportedRank(match, targetGene, cfg) {
+  const floors = rankFloorsFor(targetGene, match.kingdom, cfg.rankFloors);
+  const supported = supportedRank(match, floors, cfg.rankOrder);
+  const from = cfg.rankOrder.indexOf(match.taxonRank);
+  const to = cfg.rankOrder.indexOf(supported);
+  if (!supported || from < 0 || to < 0 || to >= from) return match;
+
+  const out = Object.assign({}, match);
+  for (const rank of cfg.rankOrder.slice(to + 1)) out[rank] = '';
+  if ('higherClassification' in out) out.higherClassification = '';
+  out.scientificName = match[supported];
+  out.taxonRank = supported;
+  out.cappedFrom = {
+    rank: match.taxonRank,
+    name: match.scientificName,
+    floor: floors[match.taxonRank] ?? null,
+    identity: match.identity,
+  };
+  return out;
+}
+
+/**
  * The matches an identification rests on, best first.
  *
  * For each contributing sequence, the hits tied with its best one — which is
@@ -312,23 +386,56 @@ function compileClassification(perSequence, cfg) {
   // coverage and source — so these describe the evidence either way.
   cls.identity = best.identity ?? null;
   cls.qcovs = best.qcovs ?? null;
-  // Credit what the call actually rests on: every sequence when the genes
-  // disagreed and forced a demotion, otherwise the one that won.
-  const contributors = demotedTo ? ordered : [winner];
+  // Credit what the call actually rests on: every sequence that agrees with
+  // the rank finally asserted. That is all of them when they forced a demotion
+  // and all of them when they simply agreed — two genes concurring at genus
+  // both support it — but not one that was overruled by a higher-priority gene.
+  const agreeing = ordered.filter((e) => {
+    const m = e.topMatches[0];
+    return m[cls.taxonRank]
+      ? m[cls.taxonRank] === cls[cls.taxonRank]
+      : m.scientificName === cls.scientificName;
+  });
+  const contributors = agreeing.length > 0 ? agreeing : [winner];
   cls.attribution = attributionFor(contributingMatches(contributors, cfg), cfg.referenceDatasets);
 
   const perSeqRemarks = ordered
-    .map((e) => `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
-      + `${e.topMatches[0].scientificName} at ${e.topMatches[0].identity}% identity, `
-      + `${e.topMatches[0].qcovs}% coverage, from ${e.topMatches[0].dataset}`)
+    .map((e) => {
+      const m = e.topMatches[0];
+      const capped = m.cappedFrom
+        ? `, capped from ${m.cappedFrom.rank} ${m.cappedFrom.name}`
+          + `${m.cappedFrom.floor === null ? '' : ` (below the ${m.cappedFrom.floor}% floor)`}`
+        : '';
+      return `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
+        + `${m.scientificName} at ${m.identity}% identity, `
+        + `${m.qcovs}% coverage, from ${m.dataset}${capped}`;
+    })
     .join('; ');
 
-  cls.remarks = demotedTo
-    ? `${ordered.length} sequences matched and disagreed below ${demotedTo.rank}; `
-      + `demoted to ${demotedTo.rank} ${demotedTo.name}. Matches: [${perSeqRemarks}]`
-    : `${ordered.length} sequence(s) matched; `
+  const cappedCount = ordered.filter((e) => e.topMatches[0].cappedFrom).length;
+  const cappedNote = cappedCount === 0 ? ''
+    : ` ${cappedCount} of ${ordered.length} `
+      + `${cappedCount === 1 ? 'was' : 'were'} capped at the rank its identity supports.`;
+
+  // Three different things can put the call above species, and saying which is
+  // the point of the remark. A demotion means the sequences genuinely
+  // contradicted each other. Agreement means they did not — reporting that as
+  // disagreement, which an earlier version did, reads as a conflict that never
+  // happened.
+  if (demotedTo) {
+    cls.remarks = `${ordered.length} sequences matched and disagreed below ${demotedTo.rank}; `
+      + `demoted to ${demotedTo.rank} ${demotedTo.name}.${cappedNote}`
+      + ` Matches: [${perSeqRemarks}]`;
+  } else if (ordered.length > 1) {
+    cls.remarks = `${ordered.length} sequences matched and agreed at `
+      + `${cls.taxonRank} ${cls.scientificName}.${cappedNote}`
+      + ` Matches: [${perSeqRemarks}]`;
+  } else {
+    cls.remarks = `${ordered.length} sequence(s) matched; `
       + `selected ${winner.targetGene || 'the only gene present'}`
-      + `${group ? ` by ${group} gene priority` : ''}. Matches: [${perSeqRemarks}]`;
+      + `${group ? ` by ${group} gene priority` : ''}.${cappedNote}`
+      + ` Matches: [${perSeqRemarks}]`;
+  }
 
   return {
     classification: cls,
@@ -349,6 +456,7 @@ function compileClassification(perSequence, cfg) {
         dataset: e.topMatches[0].dataset,
         hitCount: e.hitCount,
         tiedReferenceCount: e.topMatches[0].tiedReferenceCount ?? null,
+        cappedFrom: e.topMatches[0].cappedFrom ?? null,
       })),
     },
   };
@@ -373,6 +481,8 @@ function run(occurrence, context, hits) {
     const matches = bySeq.get(seq.nucleotideSequenceID) || [];
     const topMatches = pickBestMatch(seq.nucleotideSequenceID, matches, cfg);
     if (topMatches.length > 0) {
+      // After the tie rule, not instead of it: whichever is shallower wins.
+      topMatches[0] = capToSupportedRank(topMatches[0], seq.targetGene, cfg);
       perSequence.push({
         nucleotideSequenceID: seq.nucleotideSequenceID,
         targetGene: seq.targetGene || null,
