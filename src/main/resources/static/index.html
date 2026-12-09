@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pragma Script Runner</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --panel: #fff; --text: #1d2329; --muted: #667085; --border: #d0d5dd;
+      --accent: #4e9a2f; --ok: #2e7d32; --err: #c62828; --code: #f2f4f7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #14171a; --panel: #1d2126; --text: #e6e8eb; --muted: #98a2b3; --border: #343a40;
+              --accent: #6cbf4a; --ok: #66bb6a; --err: #ef5350; --code: #23282e; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px;
+             border-bottom: 1px solid var(--border); background: var(--panel); }
+    header h1 { font-size: 16px; margin: 0 auto 0 0; }
+    main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px 16px; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+              display: flex; flex-direction: column; min-height: 0; }
+    section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+                 margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    textarea, pre { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 10px;
+                    border: 0; background: var(--code); color: var(--text); width: 100%; }
+    textarea { resize: vertical; outline: none; tab-size: 2; }
+    pre { white-space: pre-wrap; word-break: break-word; min-height: 3em; }
+    .col { display: flex; flex-direction: column; gap: 12px; }
+    #script { min-height: 340px; }
+    #occurrence { min-height: 220px; }
+    #context { min-height: 110px; }
+    #hits { min-height: 220px; }
+    select, input, button { font: inherit; padding: 6px 10px; border: 1px solid var(--border);
+                            border-radius: 4px; background: var(--panel); color: var(--text); }
+    input { width: 90px; }
+    button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #status { font-weight: 600; }
+    #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+    .hint { color: var(--muted); font-size: 12px; padding: 6px 10px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Pragma script runner</h1>
+  <label>Example
+    <select id="example">
+      <option value="">—</option>
+      <option value="validate.js">validate.js</option>
+      <option value="normalize.js">normalize.js</option>
+      <option value="async.js">async.js</option>
+      <option value="sequence-resolver.js">sequence-resolver.js</option>
+      <option value="infinite-loop.js">infinite-loop.js</option>
+      <option value="sandbox-escape.js">sandbox-escape.js</option>
+    </select>
+  </label>
+  <label>Timeout (ms) <input id="timeout" type="number" value="1000" min="1"></label>
+  <button id="run" title="Ctrl/⌘ + Enter">Run</button>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2>Script</h2>
+      <textarea id="script" spellcheck="false"></textarea>
+      <div class="hint">Globals: <code>occurrence</code> (editable), <code>context</code> and <code>hits</code> (read-only).
+        Define <code>function run(occurrence, context, hits)</code> (may be <code>async</code>) to return a result, or let the last expression be the result. Promises are awaited.</div>
+    </section>
+    <section>
+      <h2>Context (JSON)</h2>
+      <textarea id="context" spellcheck="false"></textarea>
+    </section>
+    <section>
+      <h2>Hits (JSON array)</h2>
+      <textarea id="hits" spellcheck="false"></textarea>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <h2>Occurrence (JSON)</h2>
+      <textarea id="occurrence" spellcheck="false"></textarea>
+    </section>
+    <section>
+      <h2>Result <span id="status"></span></h2>
+      <pre id="result"></pre>
+    </section>
+    <section>
+      <h2>Console</h2>
+      <pre id="logs"></pre>
+    </section>
+    <section>
+      <h2>Occurrence after script</h2>
+      <pre id="occurrenceOut"></pre>
+    </section>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const text = (url) => fetch(url).then((r) => r.text());
+
+  async function loadExample(name) {
+    if (name) $('script').value = await text('examples/' + name);
+  }
+
+  function parseJson(id) {
+    const raw = $(id).value.trim();
+    if (!raw) return null;
+    try { return JSON.parse(raw); }
+    catch (e) { throw new Error(id + ' is not valid JSON: ' + e.message); }
+  }
+
+  function show(status, cls, result, logs, occ) {
+    $('status').textContent = status;
+    $('status').className = cls;
+    $('result').textContent = result;
+    $('logs').textContent = logs || '';
+    $('occurrenceOut').textContent = occ || '';
+  }
+
+  async function run() {
+    let body;
+    try {
+      body = {
+        script: $('script').value,
+        occurrence: parseJson('occurrence'),
+        context: parseJson('context'),
+        hits: parseJson('hits'),
+        timeoutMs: Number($('timeout').value) || null,
+      };
+    } catch (e) { return show('· invalid input', 'err', e.message); }
+
+    $('run').disabled = true;
+    try {
+      const res = await fetch('api/scripts/execute', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) return show(`· HTTP ${res.status}`, 'err', JSON.stringify(data, null, 2));
+      const pretty = (v) => v === undefined ? '' : JSON.stringify(v, null, 2);
+      if (data.success) {
+        show(`· ok in ${data.durationMs} ms`, 'ok', pretty(data.result), data.logs, pretty(data.occurrence));
+      } else {
+        const e = data.error;
+        const where = e.line ? ` (line ${e.line}${e.column ? ':' + e.column : ''})` : '';
+        show(`· ${e.type} in ${data.durationMs} ms`, 'err', e.message + where, data.logs);
+      }
+    } catch (e) {
+      show('· request failed', 'err', e.message);
+    } finally {
+      $('run').disabled = false;
+    }
+  }
+
+  $('example').addEventListener('change', (e) => loadExample(e.target.value));
+  $('run').addEventListener('click', run);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+  });
+  for (const ta of document.querySelectorAll('textarea')) {
+    ta.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
+    });
+  }
+
+  (async () => {
+    $('occurrence').value = await text('examples/occurrence.json');
+    $('context').value = await text('examples/context.json');
+    $('hits').value = await text('examples/hits.json');
+    $('example').value = 'validate.js';
+    await loadExample('validate.js');
+  })();
+</script>
+</body>
+</html>

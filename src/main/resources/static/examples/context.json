@@ -1,0 +1,10 @@
+{
+  "now": "2026-12-09",
+  "user": "tester",
+  "maxUncertaintyMeters": 10000,
+  "allowedCountries": ["DK", "SE", "NO"],
+  "sequence": {
+    "minIdentity": 99,
+    "minQueryCoverage": 90
+  }
+}

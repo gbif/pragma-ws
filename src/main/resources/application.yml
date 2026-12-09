@@ -1,0 +1,15 @@
+server:
+  port: 0
+
+spring:
+  application:
+    name: pragma-ws
+
+pragma:
+  script:
+    default-timeout-ms: 1000
+    max-timeout-ms: 10000
+    max-statements: 10000000
+    max-output-bytes: 65536
+    max-script-length: 100000
+    max-concurrent: 8
