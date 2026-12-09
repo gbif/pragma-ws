@@ -23,6 +23,10 @@
 // so they can be tuned without editing the script. Any other difference is a bug.
 
 const DEFAULTS = {
+  // Reference-source metadata, keyed by the hit's `dataset` column. Generated
+  // from datasets.yaml by build/build_context.py; empty here so the script still
+  // runs against a context that predates it.
+  referenceDatasets: {},
   tieIdentityWindow: 0.5,
   tieQcovWindow: 10,
   tieMismatchWindow: 0,
@@ -221,6 +225,22 @@ function priorityIndex(targetGene, genes) {
 }
 
 /**
+ * Where the selected hit's reference sequence came from.
+ *
+ * Keyed on the hit's `dataset` column — the name the converter wrote into the
+ * FASTA header. That is NOT always the source's short_name in datasets.yaml:
+ * `boldistilled` writes `boldistilled_coi`, `mitofish` writes `mitofish_12s`,
+ * and 7 of the 26 sources differ this way. An unrecognised dataset still
+ * reports its raw name, so a context that has gone stale against a rebuilt
+ * index degrades to less detail rather than to silence.
+ */
+function attributionFor(dataset, referenceDatasets) {
+  if (!dataset) return null;
+  const source = referenceDatasets && referenceDatasets[dataset];
+  return source ? Object.assign({ dataset }, source) : { dataset };
+}
+
+/**
  * Compile one classification from the per-sequence results.
  *
  * Rule "priority-then-demote": order the sequences by the priority of the gene
@@ -257,6 +277,13 @@ function compileClassification(perSequence, cfg) {
   for (const rank of cfg.rankOrder) {
     if (rank !== 'domain' && best[rank]) cls[rank] = best[rank];
   }
+
+  // The hit the identification rests on. When the call was demoted, `best` is
+  // the synthesized consensus match, which carries the best real hit's identity,
+  // coverage and source — so these describe the evidence either way.
+  cls.identity = best.identity ?? null;
+  cls.qcovs = best.qcovs ?? null;
+  cls.attribution = attributionFor(best.dataset, cfg.referenceDatasets);
 
   const perSeqRemarks = ordered
     .map((e) => `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
@@ -303,6 +330,8 @@ function run(occurrence, context, hits) {
     { rule: 'priority-then-demote', genePriority: { default: [], byKingdom: {} } },
     cfg.multiSequence || {}
   );
+
+  cfg.referenceDatasets = (context && context.referenceDatasets) || DEFAULTS.referenceDatasets;
 
   const sequences = usableSequences(occurrence);
   const bySeq = hitsBySequence(hits || []);

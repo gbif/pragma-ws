@@ -102,6 +102,20 @@ class DnaIdentificationExampleTest {
   }
 
   @Test
+  void theClassificationCarriesItsEvidenceAndItsSource() throws IOException {
+    JsonNode c = resolve("multigene-conflict").get("classification");
+
+    assertThat(c.get("identity").asDouble()).isEqualTo(96.8);
+    assertThat(c.get("qcovs").asDouble()).isEqualTo(100.0);
+
+    // Attribution is keyed on the hit's dataset column, which is not the
+    // source's short_name in datasets.yaml -- 7 of the 26 sources differ.
+    assertThat(c.at("/attribution/dataset").asText()).isEqualTo("boldistilled_coi");
+    assertThat(c.at("/attribution/shortName").asText()).isEqualTo("boldistilled");
+    assertThat(c.at("/attribution/citation").asText()).contains("BOLD");
+  }
+
+  @Test
   void referenceHeadersKeepUnderscoresInDatasetNames() throws IOException {
     JsonNode out = resolve("multigene-conflict");
 
