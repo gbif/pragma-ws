@@ -108,11 +108,16 @@ class DnaIdentificationExampleTest {
     assertThat(c.get("identity").asDouble()).isEqualTo(96.8);
     assertThat(c.get("qcovs").asDouble()).isEqualTo(100.0);
 
-    // Attribution is keyed on the hit's dataset column, which is not the
-    // source's short_name in datasets.yaml -- 7 of the 26 sources differ.
-    assertThat(c.at("/attribution/dataset").asText()).isEqualTo("boldistilled_coi");
-    assertThat(c.at("/attribution/shortName").asText()).isEqualTo("boldistilled");
-    assertThat(c.at("/attribution/citation").asText()).contains("BOLD");
+    // Attribution is always a list. Here the genus call rests on both genes,
+    // so both sources are credited; a single field would have named only BOLD.
+    assertThat(c.get("attribution")).hasSize(2);
+    assertThat(c.at("/attribution/0/dataset").asText()).isEqualTo("boldistilled_coi");
+    assertThat(c.at("/attribution/1/dataset").asText()).isEqualTo("midori2_12s");
+
+    // Keyed on the hit's dataset column, which is not the source's short_name
+    // in datasets.yaml -- 7 of the 26 sources differ.
+    assertThat(c.at("/attribution/0/shortName").asText()).isEqualTo("boldistilled");
+    assertThat(c.at("/attribution/0/citation").asText()).contains("BOLD");
   }
 
   @Test

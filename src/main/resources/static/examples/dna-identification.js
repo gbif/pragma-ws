@@ -225,7 +225,31 @@ function priorityIndex(targetGene, genes) {
 }
 
 /**
- * Where the selected hit's reference sequence came from.
+ * The matches an identification rests on, best first.
+ *
+ * For each contributing sequence, the hits tied with its best one — which is
+ * just that hit when nothing tied with it. Layer 1's tiedWithBest is called
+ * rather than the tie being re-derived here, so the two can never disagree.
+ * The sort is repeated because layer 1 is kept byte-identical to
+ * node-server/pickBestMatch.mjs and so cannot be refactored to share it.
+ */
+function contributingMatches(entries, cfg) {
+  const out = [];
+  for (const e of entries) {
+    const ranked = [...(e.matches || [])]
+      .sort((a, b) => (b.identity - a.identity) || (b.qcovs - a.qcovs));
+    if (ranked.length > 0) out.push(...tiedWithBest(ranked, cfg));
+  }
+  return out;
+}
+
+/**
+ * The reference sources behind those matches, best first, each named once.
+ *
+ * Always a list. It holds one entry for the ordinary case — one sequence, one
+ * source — and more when the call rests on several, which is the case a single
+ * field would under-credit: a tie whose members come from different databases,
+ * or a demotion where two genes each contributed.
  *
  * Keyed on the hit's `dataset` column — the name the converter wrote into the
  * FASTA header. That is NOT always the source's short_name in datasets.yaml:
@@ -234,10 +258,15 @@ function priorityIndex(targetGene, genes) {
  * reports its raw name, so a context that has gone stale against a rebuilt
  * index degrades to less detail rather than to silence.
  */
-function attributionFor(dataset, referenceDatasets) {
-  if (!dataset) return null;
-  const source = referenceDatasets && referenceDatasets[dataset];
-  return source ? Object.assign({ dataset }, source) : { dataset };
+function attributionFor(matches, referenceDatasets) {
+  const byDataset = new Map();
+  for (const m of matches) {
+    const dataset = m && m.dataset;
+    if (!dataset || byDataset.has(dataset)) continue;
+    const source = referenceDatasets && referenceDatasets[dataset];
+    byDataset.set(dataset, source ? Object.assign({ dataset }, source) : { dataset });
+  }
+  return [...byDataset.values()];
 }
 
 /**
@@ -283,7 +312,10 @@ function compileClassification(perSequence, cfg) {
   // coverage and source — so these describe the evidence either way.
   cls.identity = best.identity ?? null;
   cls.qcovs = best.qcovs ?? null;
-  cls.attribution = attributionFor(best.dataset, cfg.referenceDatasets);
+  // Credit what the call actually rests on: every sequence when the genes
+  // disagreed and forced a demotion, otherwise the one that won.
+  const contributors = demotedTo ? ordered : [winner];
+  cls.attribution = attributionFor(contributingMatches(contributors, cfg), cfg.referenceDatasets);
 
   const perSeqRemarks = ordered
     .map((e) => `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
@@ -345,6 +377,7 @@ function run(occurrence, context, hits) {
         nucleotideSequenceID: seq.nucleotideSequenceID,
         targetGene: seq.targetGene || null,
         hitCount: matches.length,
+        matches,
         topMatches,
       });
     }
