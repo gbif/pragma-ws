@@ -120,6 +120,23 @@ scripts/run-example.sh dna-identification.js tie        # or by label substring
 scripts/run-example.sh path/to/my-script.js '' http://localhost:8080
 ```
 
+### Before anything: the JDK
+
+**This build needs a JDK between 17 and 21.** GraalJS 23.1.x calls
+`sun.misc.Unsafe.ensureClassInitialized`, which JDK 22 removed, so on a newer JVM the
+script executor cannot be constructed and every test fails at once.
+
+Maven does not necessarily use the JDK your shell reports -- Homebrew's Maven ships its
+own, so `java -version` can say 17 while `mvn -v` says 27. Check `mvn -v`, and if it names
+22 or newer:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)   # macOS
+```
+
+The build enforces this and stops in a couple of seconds with that message, rather than
+letting it surface as a Spring context failure.
+
 `mvn test` runs four suites over the REST API:
 
 | Suite | Covers |
