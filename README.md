@@ -120,11 +120,20 @@ scripts/run-example.sh dna-identification.js tie        # or by label substring
 scripts/run-example.sh path/to/my-script.js '' http://localhost:8080
 ```
 
-`mvn test` runs three suites over the REST API: `ScriptControllerTest` (the runtime
-contract, on inline fixtures so it does not depend on which examples ship),
-`ExamplesManifestTest` (every case in the manifest runs as it says it will, and no script
-in the directory is missing from the manifest) and `DnaIdentificationExampleTest` (each DNA
-case still reaches the answer its label claims).
+`mvn test` runs four suites over the REST API:
+
+| Suite | Covers |
+|---|---|
+| `ScriptControllerTest` | the runtime contract — timeouts, the sandbox, promises, frozen globals — on inline fixtures, so it does not depend on which examples ship |
+| `ExamplesManifestTest` | every case in the manifest runs as it says it will, and no script in the directory is missing from the manifest |
+| `DnaIdentificationExampleTest` | each shipped case still reaches the answer its label claims, on real data |
+| `SelectionRulesTest` | the selection rules themselves — gene priority, the tie window, the identity floors, attribution, the empty cases — one rule per test on the smallest data that shows it |
+
+`SelectionRulesTest` is what stops a rule being broken by accident: the examples show the
+behaviour, but only a per-rule test tells you *which* rule you changed. It is a port of the
+node suite in the seq-taxonomy repo, run here through the actual GraalJS sandbox rather
+than a `node:vm` approximation of it. **Add a test there for every new rule before
+implementing it.**
 
 Use `mvn clean test` after adding or removing an example: Maven copies resources into
 `target/classes` but never deletes them, so a stale copy of a removed script makes
