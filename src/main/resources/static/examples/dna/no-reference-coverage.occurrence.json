@@ -1,0 +1,29 @@
+{
+  "gbifID": "1413807517",
+  "datasetKey": "040c5662-da76-4782-a48e-cdea1892d14c",
+  "occurrenceID": "ASANO364-09",
+  "basisOfRecord": "MATERIAL_SAMPLE",
+  "eventDate": "2002-02-27",
+  "countryCode": "MG",
+  "decimalLatitude": -23.524,
+  "decimalLongitude": 44.121,
+  "scientificName": "Camponotus repens Forel, 1897",
+  "taxonRank": "SPECIES",
+  "kingdom": "Animalia",
+  "phylum": "Arthropoda",
+  "class": "Insecta",
+  "order": "Hymenoptera",
+  "family": "Formicidae",
+  "genus": "Camponotus",
+  "species": "Camponotus repens",
+  "nucleotideSequence": [
+    {
+      "nucleotideSequenceID": "0e7fe9ed8f9eab5a58d00445a8dde04c",
+      "targetGene": "H3",
+      "verbatimTargetGene": "H3",
+      "sequenceLength": 288,
+      "invalid": false,
+      "sequence": "AAGGCTCCTCGCAAACAGCTCGCTACTAAAGCGGCGAGGAAGAGCGCTCCAGCTACCGGTGGCGTGAAGAAGCCTCATCGCTATAGGCCTGGTACGGTGGCCCTTCGTGAAATCCGTCGTTATCAAAAGAGTACGGAATTGTTGATACGTAAATTGCCGTTCCAGCGACTCGTCCGCGAGATCGCTCAAGACTTTAAGACTGATTTACGTTTCCAAAGTTCTGCCGTAATGGCTCTCCAAGAGGCTAGCGAAGCATATCTCGTAGGATTGTTCGAAGATACCAACTTG"
+    }
+  ]
+}

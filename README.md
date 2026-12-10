@@ -74,7 +74,11 @@ Each request gets a fresh GraalJS `Context` built from a shared `Engine`, so no 
 
 ## Examples and tests
 
-Example scripts live in `src/main/resources/static/examples/`, with sample `occurrence.json`, `context.json` and `hits.json`. You can pick them in the UI:
+Example scripts live in `src/main/resources/static/examples/`, listed in
+`examples/examples.json`. Each entry names a script and one or more **cases**, and each
+case names its own `occurrence`, `context` and `hits` — so one script can be shown
+against several inputs. The UI builds its two dropdowns from that manifest: pick a
+script, then pick a case.
 
 | Script | Shows |
 |---|---|
@@ -82,14 +86,39 @@ Example scripts live in `src/main/resources/static/examples/`, with sample `occu
 | `normalize.js` | changes the occurrence in place; the last expression is the result |
 | `async.js` | `async function run(...)` with `await` |
 | `sequence-resolver.js` | resolves the lowest agreeing rank from `hits` above identity/coverage thresholds |
+| `dna-identification.js` | the production selection rule, over four cases (see below) |
 | `infinite-loop.js` | the execution limits stopping a runaway script |
 | `sandbox-escape.js` | Java access is blocked |
+
+A case may also carry a `description`, shown under the toolbar, and a `timeoutMs`. A case
+expected to fail declares `"expect": "error"`.
+
+### dna-identification.js
+
+The selection rule that turns an occurrence's sequences and their vsearch hits into one
+identification — a port of `pickBestMatch` from `gbif/sequence-classifier-ws`. Its fixtures
+are **real GBIF occurrences searched against the real 5.08M-reference index**, filtered the
+way the Spark job filters (only hits within 4 identity points of each sequence's best match),
+so they are what the Iceberg table actually holds.
+
+| Case | Result |
+|---|---|
+| Two genes disagree | COI says *Camponotus repens*, 12S says *C. grandidieri* → genus *Camponotus* |
+| One gene | → species *Camponotus repens* |
+| Gene with no reference coverage | H3, which the index does not cover → `null` with reason `NO_MATCHES` |
+| Two species tied on one sequence | *Clupea harengus* and *C. pallasii* both at 98.5% with two differences each → genus *Clupea* |
 
 Run an example against a running server:
 
 ```bash
+scripts/run-example.sh --list                           # every script and case
 scripts/run-example.sh validate.js
-scripts/run-example.sh path/to/my-script.js http://localhost:8080
+scripts/run-example.sh dna-identification.js 3          # a case by index
+scripts/run-example.sh dna-identification.js tie        # or by label substring
+scripts/run-example.sh path/to/my-script.js '' http://localhost:8080
 ```
 
-`mvn test` runs `ScriptControllerTest`, which sends each example through the REST API.
+`mvn test` runs three suites over the REST API: `ScriptControllerTest` (the runtime
+contract), `ExamplesManifestTest` (every case in the manifest runs as it says it will, and
+no example script is missing from the manifest) and `DnaIdentificationExampleTest` (each DNA
+case still reaches the answer its label claims).
