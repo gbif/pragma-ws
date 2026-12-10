@@ -9,12 +9,25 @@
 
 const tests = [];
 
-/** Register a test. Bodies are async because running one is an HTTP call. */
-export function test(name, fn) {
-  tests.push({ name, fn });
+/**
+ * Register a test: test(name, description, fn), or test(name, fn) without one.
+ *
+ * The description explains why the rule exists, for a reader who does not
+ * already have the background. The test page shows it under the rule name, so
+ * the page reads as documentation of the rules and not only as a pass list.
+ *
+ * Bodies are async because running one is an HTTP call.
+ */
+export function test(name, describedOrFn, maybeFn) {
+  const fn = typeof describedOrFn === 'function' ? describedOrFn : maybeFn;
+  const description = typeof describedOrFn === 'string' ? describedOrFn : '';
+  tests.push({ name, description, fn });
 }
 
 export const testNames = () => tests.map((t) => t.name);
+
+/** Name and description of every registered test, for rendering before a run. */
+export const testCases = () => tests.map(({ name, description }) => ({ name, description }));
 
 class AssertionError extends Error {
   constructor(message, actual, expected) {
@@ -79,10 +92,11 @@ export async function runAll({ onResult } = {}) {
     let result;
     try {
       await t.fn();
-      result = { name: t.name, ok: true, ms: Date.now() - started };
+      result = { name: t.name, description: t.description, ok: true, ms: Date.now() - started };
     } catch (e) {
       result = {
         name: t.name,
+        description: t.description,
         ok: false,
         ms: Date.now() - started,
         error: e && e.message ? e.message : String(e),

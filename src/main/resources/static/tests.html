@@ -30,7 +30,9 @@
             border: 1px solid var(--border); border-radius: 6px; }
     th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
          text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-weight: 600; }
-    td { padding: 7px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+    td { padding: 9px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+    .why { display: block; color: var(--muted); font-size: 12.5px; margin-top: 3px;
+           max-width: 78ch; }
     tr.pending td { color: var(--muted); }
     td.state { width: 4.5em; font-weight: 600; }
     td.state.ok { color: var(--ok); } td.state.err { color: var(--err); }
@@ -54,6 +56,7 @@
     exercise the service exactly as it runs. The same file —
     <code>test/sequence-resolver.test.mjs</code> — is what <code>mvn test</code> runs and what the
     seq-taxonomy repo runs, so this page cannot disagree with the build about which rules hold.
+    Each rule carries a note on why it exists; a failing one shows its assertion as well.
   </p>
   <table>
     <thead><tr><th>Result</th><th>Rule</th><th>Time</th></tr></thead>
@@ -61,22 +64,34 @@
   </table>
 </main>
 <script type="module">
-  import { runAll, testNames } from './test/runner.mjs';
+  import { runAll, testCases } from './test/runner.mjs';
   import './test/sequence-resolver.test.mjs';
 
   const $ = (id) => document.getElementById(id);
   const rows = new Map();
 
+  /** A rule's name, with its description under it. Shown before a run too. */
+  function label(cell, name, description) {
+    cell.replaceChildren(document.createTextNode(name));
+    if (description) {
+      const why = document.createElement('span');
+      why.className = 'why';
+      why.textContent = description;
+      cell.appendChild(why);
+    }
+  }
+
   function render() {
-    $('rows').replaceChildren(...testNames().map((name) => {
+    const cases = testCases();
+    $('rows').replaceChildren(...cases.map(({ name, description }) => {
       const tr = document.createElement('tr');
       tr.className = 'pending';
       tr.innerHTML = '<td class="state">·</td><td class="name"></td><td class="ms"></td>';
-      tr.querySelector('.name').textContent = name;
+      label(tr.querySelector('.name'), name, description);
       rows.set(name, tr);
       return tr;
     }));
-    $('summary').textContent = `${testNames().length} rules`;
+    $('summary').textContent = `${cases.length} rules`;
     $('summary').className = '';
   }
 
@@ -89,7 +104,7 @@
     state.className = 'state ' + (r.ok ? 'ok' : 'err');
     tr.querySelector('.ms').textContent = `${r.ms} ms`;
     const name = tr.querySelector('.name');
-    name.replaceChildren(document.createTextNode(r.name));
+    label(name, r.name, r.description);
     if (!r.ok) {
       const pre = document.createElement('pre');
       pre.textContent = r.error;

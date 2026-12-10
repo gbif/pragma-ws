@@ -25,7 +25,15 @@ const real = () => [
 
 // ── The real fixture ─────────────────────────────────────────────────────────
 
-test('neither gene reaches species, and both agree the genus is Camponotus', async () => {
+test('neither gene reaches species, and both agree the genus is Camponotus',
+  "The whole resolver on one real occurrence: a Madagascan ant (GBIF 1413807517) "
+  + "carrying COI, 12S and H3 sequences, searched against the full 5.08M-reference "
+  + "database. Both genes point at Camponotus, but neither is close enough to any "
+  + "reference to name a species, so the call stops at genus. The remarks must say the "
+  + "genes agreed rather than disagreed: an earlier version reported a conflict that "
+  + "never happened, which made a well-supported genus call read like a failed species "
+  + "call.",
+  async () => {
   const { result } = await runScript(...real());
 
   assert.equal(result.classification.taxonRank, 'genus');
@@ -43,7 +51,15 @@ test('neither gene reaches species, and both agree the genus is Camponotus', asy
   assert.doesNotMatch(result.classification.remarks, /disagreed/);
 });
 
-test('both genes are capped at the rank their identity supports', async () => {
+test('both genes are capped at the rank their identity supports',
+  "Identity floors on real data. The best COI reference is Camponotus repens at 96.8%, "
+  + "just under the 97% floor configured for COI; the best 12S reference is Camponotus "
+  + "grandidieri at 93.1% against a 98% floor. Each is cut back to genus and records what "
+  + "it was cut from, so the reason stays auditable. Note the uncomfortable part this "
+  + "test pins deliberately: the species COI proposed is the one the publisher asserted, "
+  + "so the floor discards a call that may well be right. That is the cost of the rule, "
+  + "made visible rather than hidden.",
+  async () => {
   const { result } = await runScript(...real());
   const bySeq = Object.fromEntries(
     result.diagnostics.perSequence.map((p) => [p.nucleotideSequenceID, p]));
@@ -64,7 +80,13 @@ test('both genes are capped at the rank their identity supports', async () => {
   assert.equal(bySeq[COI_SEQ].cappedFrom.name, fixture('fixtures/multigene.occurrence.json').species);
 });
 
-test('a sequence that was searched and matched nothing is left out', async () => {
+test('a sequence that was searched and matched nothing is left out',
+  "H3 is a real gene on this occurrence that the reference database does not cover. The "
+  + "batch job still emits a row for it with a null target, so that a sequence which was "
+  + "searched and missed can be told apart from one that was never searched. The resolver "
+  + "has to drop it rather than let a null reference reach the consensus, so the "
+  + "diagnostics show two sequences, not three.",
+  async () => {
   const { result } = await runScript(...real());
   const ids = result.diagnostics.perSequence.map((p) => p.nucleotideSequenceID);
 
@@ -74,7 +96,13 @@ test('a sequence that was searched and matched nothing is left out', async () =>
   assert.equal(ids.length, 2);
 });
 
-test('COI is chosen over 12S by the Animalia gene priority', async () => {
+test('COI is chosen over 12S by the Animalia gene priority',
+  "When an occurrence carries several markers, something has to decide which one "
+  + "speaks. The rule is a per-kingdom priority list taken from the context, not the "
+  + "highest identity: for animals COI is the barcode of record and is preferred even "
+  + "when another marker scores better. Choosing by identity instead would let whichever "
+  + "marker happened to have a closer relative in the database decide the answer.",
+  async () => {
   const { result } = await runScript(...real());
 
   assert.equal(result.diagnostics.taxonGroup, 'Animalia');
@@ -82,7 +110,14 @@ test('COI is chosen over 12S by the Animalia gene priority', async () => {
   assert.equal(result.diagnostics.selectedSequenceID, COI_SEQ);
 });
 
-test('the empty ranks of either reference source do not collapse the consensus', async () => {
+test('the empty ranks of either reference source do not collapse the consensus',
+  "The trap that is easiest to get wrong and that looks like it is working. Reference "
+  + "sources fill different ranks: BOLD states no domain, MIDORI states no kingdom, "
+  + "phylum, class or order. A consensus walk that treats an absent rank as disagreement "
+  + "stops at the first gap and demotes everything to domain Eukaryota. This asserts the "
+  + "gaps really are present in the fixture, so the test cannot pass by accident, and "
+  + "that the answer is still genus.",
+  async () => {
   const [, , hits] = real();
   const coi = hits.find((h) => h.nucleotideSequenceID === COI_SEQ && h.target);
   const s12 = hits.find((h) => h.nucleotideSequenceID === S12_SEQ && h.target);
@@ -100,12 +135,22 @@ test('the empty ranks of either reference source do not collapse the consensus',
   assert.equal(result.classification.taxonRank, 'genus');
 });
 
-test('the occurrence is left carrying the classification', async () => {
+test('the occurrence is left carrying the classification',
+  "The runner contract. Of the three arguments only the occurrence is mutable; context "
+  + "and hits arrive deep-frozen. A caller can therefore read the answer either from the "
+  + "return value or from the occurrence it passed in, and this pins that the two agree.",
+  async () => {
   const { result, occurrence } = await runScript(...real());
   assert.deepEqual(occurrence.dnaClassification, result.classification);
 });
 
-test('dataset and target gene keep their underscores', async () => {
+test('dataset and target gene keep their underscores',
+  "A parsing trap inherited from the node proxy, whose header parser replaces "
+  + "underscores with spaces across every field of the 23-field reference header. That is "
+  + "right for taxon names, which really do contain spaces, and wrong for identifiers: it "
+  + "turns midori2_12s into midori2 12s and breaks the join to the reference-source "
+  + "metadata that attribution depends on.",
+  async () => {
   const [, , hits] = real();
   const s12 = hits.find((h) => h.nucleotideSequenceID === S12_SEQ && h.target);
 
@@ -141,7 +186,11 @@ const priorityOnly = {
   },
 };
 
-test('the higher-priority gene wins even when the other has higher identity', async () => {
+test('the higher-priority gene wins even when the other has higher identity',
+  "The priority rule in its sharpest form: COI at 95% beats 12S at 99.9%. If selection "
+  + "ever drifts to being identity-based, the marker with the densest reference coverage "
+  + "wins by default instead of the marker that actually identifies the group.",
+  async () => {
   const { occurrence, hits } = twoGenes(95, 99.9);
   const { result } = await runScript(occurrence, priorityOnly, hits);
 
@@ -149,7 +198,13 @@ test('the higher-priority gene wins even when the other has higher identity', as
   assert.equal(result.classification.species, 'Aus bus');
 });
 
-test('gene names are matched case-insensitively', async () => {
+test('gene names are matched case-insensitively',
+  "The occurrence carries the GBIF vocabulary concept (COI, "
+  + "SSU_rRNA_12S_mitochondrial); reference FASTA headers carry a lowercased form (coi). "
+  + "The two come from different places and nothing may depend on their case agreeing, or "
+  + "the priority list would quietly match no gene at all and the choice would fall "
+  + "through to an arbitrary one.",
+  async () => {
   // The occurrence carries the vocabulary concept (COI); reference headers are
   // lowercased (coi). Nothing may depend on the two agreeing in case.
   const { occurrence, hits } = twoGenes(95, 99.9);
@@ -160,7 +215,12 @@ test('gene names are matched case-insensitively', async () => {
   assert.equal(result.diagnostics.selectedTargetGene, 'COI');
 });
 
-test('a gene the priority list does not mention sorts last', async () => {
+test('a gene the priority list does not mention sorts last',
+  "H3 at 100% identity against COI at 91%. An unlisted gene must not be treated as top "
+  + "priority, which is what a naive index lookup returning -1 would do, and must not be "
+  + "thrown away either. It sorts last, so it is used only when nothing better is "
+  + "present.",
+  async () => {
   const occurrence = occurrenceWith([
     { nucleotideSequenceID: 'h3', targetGene: 'H3' },
     { nucleotideSequenceID: 'coi', targetGene: 'COI' },
@@ -176,7 +236,12 @@ test('a gene the priority list does not mention sorts last', async () => {
   assert.equal(result.diagnostics.selectedTargetGene, 'COI');
 });
 
-test('two genes agreeing on a species are left at species', async () => {
+test('two genes agreeing on a species are left at species',
+  "The control for every demotion rule in this file: when two markers independently "
+  + "clear their floors and name the same species, nothing cuts the call back. Without "
+  + "it, a change that demoted too eagerly could still pass all the tests that check "
+  + "demotion happens.",
+  async () => {
   const occurrence = occurrenceWith([
     { nucleotideSequenceID: 'coi', targetGene: 'COI' },
     { nucleotideSequenceID: 's12', targetGene: 'SSU_rRNA_12S_mitochondrial' },
@@ -198,7 +263,15 @@ test('two genes agreeing on a species are left at species', async () => {
 
 const oneSequence = occurrenceWith([{ nucleotideSequenceID: 'seq1', targetGene: 'COI' }]);
 
-test('a rival one mismatch further from the query does not join the tie', async () => {
+test('a rival one mismatch further from the query does not join the tie',
+  "The tie is decided on a mismatch count, not an identity percentage, and this is why. "
+  + "A percentage window cannot be correct at two query lengths at once: half an identity "
+  + "point is one mismatch at 195 bp, two at 390 bp and a third of a mismatch at 80 bp, "
+  + "and a single run sees all three. Measured on 263 real herring ASVs, the percentage "
+  + "rule demoted 34 of them and the mismatch rule demotes 11; the 23 in between each had "
+  + "a rival exactly one mismatch further away, which a discriminating position genuinely "
+  + "rules out.",
+  async () => {
   const hits = [
     hit({ sequenceID: 'seq1', hitRank: 1, identity: 99.5, mismatches: 1,
       kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' }),
@@ -211,7 +284,12 @@ test('a rival one mismatch further from the query does not join the tie', async 
   assert.equal(result.classification.species, 'Aus bus');
 });
 
-test('an equal-mismatch rival of another species demotes to genus', async () => {
+test('an equal-mismatch rival of another species demotes to genus',
+  "The other half of the same rule. When two references of different species sit at the "
+  + "same distance from the query, nothing in the alignment separates them and genus is "
+  + "the honest answer. The width of the tie is reported alongside, so that a two-species "
+  + "tie can be handled differently downstream from a nineteen-species one.",
+  async () => {
   const hits = [
     hit({ sequenceID: 'seq1', hitRank: 1, identity: 99.5, mismatches: 1,
       kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' }),
@@ -225,7 +303,12 @@ test('an equal-mismatch rival of another species demotes to genus', async () => 
   assert.equal(result.diagnostics.perSequence[0].tiedReferenceCount, 2);
 });
 
-test('the tie windows are read from context, not baked in', async () => {
+test('the tie windows are read from context, not baked in',
+  "All three windows, on mismatches, identity and coverage, are context parameters, so "
+  + "the rule can be retuned without a code change. Widening the mismatch window to 1 "
+  + "reproduces the behaviour from before December 2026 exactly, which makes that "
+  + "comparison a config edit rather than a branch.",
+  async () => {
   const hits = [
     hit({ sequenceID: 'seq1', hitRank: 1, identity: 99.5, mismatches: 1,
       kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' }),
@@ -252,7 +335,14 @@ const herring = () => [
   fixture('fixtures/species-tie.hits.json'),
 ];
 
-test('a sequence shared with a Pacific congener resolves to their common genus', async () => {
+test('a sequence shared with a Pacific congener resolves to their common genus',
+  "Real data, and the case that motivated the tie rule. GBIF 5866134176 is a Wadden Sea "
+  + "eDNA ASV the publisher identified as Clupea harengus: 195 bp of MiMammal 12S that "
+  + "Atlantic herring and the North Pacific C. pallasii match equally well. At that "
+  + "fragment length the two cannot be separated, so the species is not asserted and "
+  + "genus Clupea is returned instead. One of the 51 distinct C. harengus sequences in "
+  + "that dataset behaves this way.",
+  async () => {
   const { result } = await runScript(...herring());
 
   assert.equal(result.classification.taxonRank, 'genus');
@@ -263,7 +353,12 @@ test('a sequence shared with a Pacific congener resolves to their common genus',
   assert.equal(result.diagnostics.perSequence[0].tiedReferenceCount, 2);
 });
 
-test('the two references in the tie are the Atlantic and the Pacific herring', async () => {
+test('the two references in the tie are the Atlantic and the Pacific herring',
+  "Checks that the fixture actually contains the situation being claimed, so the test "
+  + "cannot pass for the wrong reason. Both tied references sit at the same mismatch- "
+  + "plus-gap distance from the query, which means the demotion is not an artefact of a "
+  + "generous identity window: nothing in the alignment distinguishes them.",
+  async () => {
   const [occurrence, context, hits] = herring();
   const best = hits.filter((h) => h.target)
     .sort((a, b) => b.identity - a.identity || b.qcov - a.qcov);
@@ -278,7 +373,12 @@ test('the two references in the tie are the Atlantic and the Pacific herring', a
   assert.equal(result.classification.taxonRank, 'genus');
 });
 
-test('without the Pacific congener the same sequence resolves to species', async () => {
+test('without the Pacific congener the same sequence resolves to species',
+  "The counterfactual that establishes the cause. Remove the C. pallasii references and "
+  + "the same query resolves cleanly to Clupea harengus, which is also the call the "
+  + "publisher made. So the demotion comes from a genuinely shared sequence rather than "
+  + "from weak evidence, and the rule is not simply refusing to commit.",
+  async () => {
   const [occurrence, context, hits] = herring();
   // Proves the demotion is caused by the shared sequence and not by weak
   // evidence: the Atlantic herring references on their own support a species
@@ -293,7 +393,12 @@ test('without the Pacific congener the same sequence resolves to species', async
 
 // ── Attribution and match statistics ─────────────────────────────────────────
 
-test('the classification carries the identity and coverage of the selected hit', async () => {
+test('the classification carries the identity and coverage of the selected hit',
+  "A consumer needs to know how strong the evidence was, not only what it concluded. "
+  + "Identity and query coverage travel with the classification even when the call was "
+  + "demoted, so a genus call resting on a 96.8% match can be distinguished from one "
+  + "resting on a 99.9% match.",
+  async () => {
   const { result } = await runScript(...real());
 
   assert.equal(result.classification.identity, 96.8);
@@ -307,7 +412,14 @@ test('the classification carries the identity and coverage of the selected hit',
 // local array before comparing.
 const fields = (list, key) => [...list].map((entry) => entry[key]);
 
-test('attribution is a list naming every source the call rests on', async () => {
+test('attribution is a list naming every source the call rests on',
+  "Attribution is always a list, usually of one. Here the genus call rests on both the "
+  + "COI and the 12S evidence, which come from different reference databases, so a single "
+  + "field would have credited only whichever marker won the priority sort. This also "
+  + "pins the join key: the dataset column on a hit reads boldistilled_coi while the "
+  + "source is named boldistilled in datasets.yaml, so keying attribution on the short "
+  + "name would silently match nothing.",
+  async () => {
   const { result } = await runScript(...real());
   const { attribution } = result.classification;
 
@@ -323,7 +435,11 @@ test('attribution is a list naming every source the call rests on', async () => 
   assert.match(attribution[0].citation, /BOLD/);
 });
 
-test('a call resting on one source still gets a list, of one', async () => {
+test('a call resting on one source still gets a list, of one',
+  "The shape of the field never varies with the number of sources. A consumer forced to "
+  + "check whether attribution is a string or an array will eventually get it wrong, so "
+  + "the single-source case is still a one-element list.",
+  async () => {
   const { result } = await runScript(
     fixture('fixtures/single-gene.occurrence.json'),
     fixture('fixtures/context.json'),
@@ -334,7 +450,12 @@ test('a call resting on one source still gets a list, of one', async () => {
   assert.deepEqual(fields(result.classification.attribution, 'dataset'), ['boldistilled_coi']);
 });
 
-test('a dataset the context does not know still reports its raw name', async () => {
+test('a dataset the context does not know still reports its raw name',
+  "The reference-source metadata in the context is a snapshot of datasets.yaml and will "
+  + "go stale against a rebuilt index. When it does, attribution loses detail such as the "
+  + "version and the citation, but it never disappears: the raw dataset name from the hit "
+  + "is still reported, so the provenance chain is degraded rather than silently broken.",
+  async () => {
   const hits = [hit({ sequenceID: 'seq1', dataset: 'some_new_db',
     kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
   const { result } = await runScript(oneSequence, fixture('fixtures/context.json'), hits);
@@ -349,7 +470,12 @@ test('a dataset the context does not know still reports its raw name', async () 
   assert.deepEqual(Object.keys(attribution[0]), ['dataset']);
 });
 
-test('a tie within one source is credited once, not once per reference', async () => {
+test('a tie within one source is credited once, not once per reference',
+  "Attribution is deduplicated by source, not by reference. The herring tie is two "
+  + "references that both come from MIDORI, so MIDORI is credited once. Without this, a "
+  + "nineteen-species flatfish tie would produce a citation list with the same database "
+  + "repeated dozens of times.",
+  async () => {
   const { result } = await runScript(
     fixture('fixtures/species-tie.occurrence.json'),
     fixture('fixtures/context.json'),
@@ -362,7 +488,11 @@ test('a tie within one source is credited once, not once per reference', async (
   assert.equal(result.classification.attribution[0].shortName, 'midori2');
 });
 
-test('a tie spanning two databases credits both', async () => {
+test('a tie spanning two databases credits both',
+  "The complement of the previous test. When the tied references genuinely come from "
+  + "different databases, both are credited. Together the pair pin deduplication to the "
+  + "source rather than to the number of references behind it.",
+  async () => {
   const hits = [
     hit({ sequenceID: 'seq1', hitRank: 1, identity: 99.5, mismatches: 1, dataset: 'midori2_12s',
       kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' }),
@@ -380,7 +510,13 @@ test('a tie spanning two databases credits both', async () => {
 
 const floors = (byGene, dflt = {}) => ({ sequence: { rankFloors: { default: dflt, byGene } } });
 
-test('a match below the species floor for its gene is capped at genus', async () => {
+test('a match below the species floor for its gene is capped at genus',
+  "The core of the floor rule: 96% COI against a 97% species floor. The reference names "
+  + "a species, but the identity does not support asserting it, so the call is cut back "
+  + "to the deepest rank that is supported. The floors exist because a database match is "
+  + "evidence of relatedness rather than of identity, and a 96% COI match is routinely a "
+  + "different species in the same genus.",
+  async () => {
   const hits = [hit({ sequenceID: 'seq1', identity: 96, targetGene: 'coi',
     kingdom: 'Animalia', family: 'Fidae', genus: 'Aus', species: 'Aus bus' })];
   const { result } = await runScript(oneSequence, floors({ COI: { default: { species: 97 } } }), hits);
@@ -390,7 +526,11 @@ test('a match below the species floor for its gene is capped at genus', async ()
   assert.equal(result.classification.species, undefined);
 });
 
-test('a match that clears the floor keeps its species call', async () => {
+test('a match that clears the floor keeps its species call',
+  "The boundary is inclusive, so landing exactly on the floor is good enough. Worth "
+  + "pinning explicitly: an off-by-one here would silently demote every match that falls "
+  + "precisely on a configured threshold, which is where real thresholds tend to be set.",
+  async () => {
   const hits = [hit({ sequenceID: 'seq1', identity: 97, targetGene: 'coi',
     kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
   const { result } = await runScript(oneSequence, floors({ COI: { default: { species: 97 } } }), hits);
@@ -400,7 +540,12 @@ test('a match that clears the floor keeps its species call', async () => {
   assert.equal(result.classification.scientificName, 'Aus bus');
 });
 
-test('floors are per gene, so the same identity caps one marker and not another', async () => {
+test('floors are per gene, so the same identity caps one marker and not another',
+  "98% identity means very different things in different markers. It is a comfortable "
+  + "species-level match in COI and nowhere near one in 18S, which is far more conserved. "
+  + "The same number therefore has to produce different answers per gene, which is why "
+  + "floors are configured per target gene instead of as a single global threshold.",
+  async () => {
   const byGene = { COI: { default: { species: 97 } },
     SSU_rRNA_18S_eukaryotic: { default: { species: 99.5 } } };
   const at = async (targetGene) => {
@@ -415,7 +560,12 @@ test('floors are per gene, so the same identity caps one marker and not another'
   assert.equal(await at('SSU_rRNA_18S_eukaryotic'), 'genus');
 });
 
-test('a taxon group overrides the gene-wide floor', async () => {
+test('a taxon group overrides the gene-wide floor',
+  "The second dimension of the floors: the right COI threshold is not the same for "
+  + "animals as for plants, so a per-kingdom value beats the gene-wide default where one "
+  + "is configured. The mechanism is tested here, but the shipped numbers are still "
+  + "provisional and the per-kingdom table is wired up and seeded empty.",
+  async () => {
   const byGene = { COI: { default: { species: 97 }, byKingdom: { Plantae: { species: 99.5 } } } };
   const at = async (kingdom) => {
     const hits = [hit({ sequenceID: 'seq1', identity: 98, targetGene: 'coi',
@@ -428,7 +578,11 @@ test('a taxon group overrides the gene-wide floor', async () => {
   assert.equal(await at('Plantae'), 'genus');
 });
 
-test('a gene with no floor configured is never capped', async () => {
+test('a gene with no floor configured is never capped',
+  "The default has to be to leave a call alone rather than to cap it. Otherwise adding "
+  + "floors would silently change the answer for every marker nobody has set a threshold "
+  + "for yet, which, with the per-kingdom table still empty, is most of them.",
+  async () => {
   const hits = [hit({ sequenceID: 'seq1', identity: 70, targetGene: 'coi',
     kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
   const { result } = await runScript(oneSequence, floors({}), hits);
@@ -438,7 +592,11 @@ test('a gene with no floor configured is never capped', async () => {
   assert.equal(result.classification.taxonRank, 'species');
 });
 
-test('a floor only ever caps, it never promotes a call', async () => {
+test('a floor only ever caps, it never promotes a call',
+  "A floor is a ceiling on confidence, not a claim. A reference identified only to "
+  + "genus and matched at 100% stays at genus: clearing a species floor cannot invent a "
+  + "species the reference never carried. The rule may only ever make a call shallower.",
+  async () => {
   const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
     kingdom: 'Animalia', family: 'Fidae', genus: 'Aus' })];
   const { result } = await runScript(oneSequence, floors({ COI: { default: { species: 97 } } }), hits);
@@ -448,7 +606,12 @@ test('a floor only ever caps, it never promotes a call', async () => {
   assert.equal(result.classification.taxonRank, 'genus');
 });
 
-test('the floor and the tie rule both apply, and the shallower one wins', async () => {
+test('the floor and the tie rule both apply, and the shallower one wins',
+  "The two demotion rules are independent and can both fire on the same sequence. Here "
+  + "the tie spans two genera, so the tie rule reaches family, while the species floor on "
+  + "its own would have stopped at genus. The deeper cut has to win; taking either rule's "
+  + "answer in isolation would over-claim.",
+  async () => {
   const hits = [
     hit({ sequenceID: 'seq1', hitRank: 1, identity: 96, mismatches: 4, targetGene: 'coi',
       kingdom: 'Animalia', family: 'Fidae', genus: 'Aus', species: 'Aus bus' }),
@@ -463,7 +626,13 @@ test('the floor and the tie rule both apply, and the shallower one wins', async 
   assert.equal(result.classification.scientificName, 'Fidae');
 });
 
-test('the herring tie is a tie, not a cap', async () => {
+test('the herring tie is a tie, not a cap',
+  "Three different things can push a call above species, and they have to stay "
+  + "distinguishable in the diagnostics: a floor cap, a tie between references, and "
+  + "disagreement between sequences. The herring ASV matches at 98.5%, clearing the 98% "
+  + "floor for 12S, so its genus call comes from two indistinguishable references and not "
+  + "from weak evidence.",
+  async () => {
   const { result } = await runScript(
     fixture('fixtures/species-tie.occurrence.json'),
     fixture('fixtures/context.json'),
@@ -479,14 +648,24 @@ test('the herring tie is a tie, not a cap', async () => {
 
 // ── Nothing to identify ──────────────────────────────────────────────────────
 
-test('an occurrence with no sequences yields no classification', async () => {
+test('an occurrence with no sequences yields no classification',
+  "Return null with a stated reason rather than throwing or returning an empty object. "
+  + "The batch job runs this over millions of occurrences, where a thrown error is a lost "
+  + "record while a null with a reason is a recorded answer.",
+  async () => {
   const { result } = await runScript(occurrenceWith([]), fixture('fixtures/context.json'), []);
 
   assert.equal(result.classification, null);
   assert.equal(result.diagnostics.reason, 'NO_USABLE_SEQUENCES');
 });
 
-test('sequences that were searched and all missed yield no classification', async () => {
+test('sequences that were searched and all missed yield no classification',
+  "A miss is a final answer and has to be distinguishable both from a crash and from "
+  + "not having been searched. The batch job emits a row with a null target for a "
+  + "sequence that was searched and matched nothing, and the resolver turns that into "
+  + "NO_MATCHES, which is itself information: the reference database does not cover this "
+  + "sequence.",
+  async () => {
   const occurrence = occurrenceWith([{ nucleotideSequenceID: 'seq1', targetGene: 'COI' }]);
   const hits = [{ nucleotideSequenceID: 'seq1', hitRank: null, target: null }];
   const { result } = await runScript(occurrence, fixture('fixtures/context.json'), hits);
@@ -496,7 +675,11 @@ test('sequences that were searched and all missed yield no classification', asyn
   assert.equal(result.diagnostics.reason, 'NO_MATCHES');
 });
 
-test('a sequence flagged invalid is excluded before its hits are read', async () => {
+test('a sequence flagged invalid is excluded before its hits are read',
+  "Exclusion happens on the occurrence's sequence list, before any hit belonging to it "
+  + "is considered. In the other order, a hit for a sequence that had already been "
+  + "rejected could still reach the consensus and change the answer.",
+  async () => {
   const occurrence = occurrenceWith([
     { nucleotideSequenceID: 'bad', targetGene: 'COI', invalid: true },
   ]);
@@ -507,14 +690,23 @@ test('a sequence flagged invalid is excluded before its hits are read', async ()
   assert.equal(result.diagnostics.reason, 'NO_USABLE_SEQUENCES');
 });
 
-test('the gbifID is echoed so a batched caller can key the result', async () => {
+test('the gbifID is echoed so a batched caller can key the result',
+  "The batch endpoint classifies many occurrences in one call and has to match the "
+  + "answers back to their inputs. Echoing the identifier means a caller never has to "
+  + "depend on response ordering.",
+  async () => {
   const { result } = await runScript(...real());
   assert.equal(result.gbifID, '1413807517');
 });
 
 // ── Runner compatibility ─────────────────────────────────────────────────────
 
-test('the script stays loadable by the Pragma runner', async () => {
+test('the script stays loadable by the Pragma runner',
+  "A static check rather than a behavioural one. The runner evaluates a single script "
+  + "with run() at the top level and gives it no module system, so an import or export "
+  + "keyword would fail there while still working under a harness that loads the file as "
+  + "a module. It also pins the signature the runner calls.",
+  async () => {
   // The runner evaluates one script with run() at the top level. A module
   // keyword would make it fail there but not necessarily here.
   assert.ok(!/^\s*(import|export)\s/m.test(SCRIPT_SOURCE),

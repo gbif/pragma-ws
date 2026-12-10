@@ -8,8 +8,13 @@
 import { runAll } from './runner.mjs';
 import './sequence-resolver.test.mjs';
 
+// On failure the description is printed too: whoever broke a rule is usually
+// not the person who knows why it was there.
 const results = await runAll({
-  onResult: (r) => console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.ok ? '' : `\n     ${r.error}`}`),
+  onResult: (r) => console.log(r.ok
+    ? `ok   ${r.name}`
+    : `FAIL ${r.name}\n     ${r.error}`
+      + (r.description ? `\n     why: ${r.description.replace(/(.{76}) /g, '$1\n          ')}` : '')),
 });
 
 const failed = results.filter((r) => !r.ok);
