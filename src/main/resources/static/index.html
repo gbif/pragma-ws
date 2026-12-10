@@ -48,7 +48,7 @@
 <body>
 <header>
   <h1>Pragma script runner</h1>
-  <label>Example <select id="example"></select></label>
+  <label id="exampleLabel">Example <select id="example"></select></label>
   <label>Case <select id="case"></select></label>
   <label>Timeout (ms) <input id="timeout" type="number" value="1000" min="1"></label>
   <button id="run" title="Ctrl/⌘ + Enter">Run</button>
@@ -211,6 +211,9 @@
     }
     $('example').replaceChildren(
       ...examples.map((e) => option(e.script, e.label || e.script)));
+    // With a single script the picker is just noise; the case picker is the
+    // one that matters.
+    $('exampleLabel').hidden = examples.length < 2;
     $('example').value = examples[0].script;
     await loadExample(examples[0].script);
   })();

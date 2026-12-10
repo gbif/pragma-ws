@@ -1,53 +1,5 @@
 [
   {
-    "script": "validate.js",
-    "label": "validate.js — quality checks",
-    "cases": [
-      {
-        "label": "Clean record",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json"
-      }
-    ]
-  },
-  {
-    "script": "normalize.js",
-    "label": "normalize.js — changes the occurrence in place",
-    "cases": [
-      {
-        "label": "Record needing tidying",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json"
-      }
-    ]
-  },
-  {
-    "script": "async.js",
-    "label": "async.js — async run() with await",
-    "cases": [
-      {
-        "label": "Default record",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json"
-      }
-    ]
-  },
-  {
-    "script": "sequence-resolver.js",
-    "label": "sequence-resolver.js — lowest agreeing rank above thresholds",
-    "cases": [
-      {
-        "label": "Puma concolor sample",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json"
-      }
-    ]
-  },
-  {
     "script": "dna-identification.js",
     "label": "dna-identification.js — identification from an occurrence's sequences",
     "cases": [
@@ -85,33 +37,6 @@
         "occurrence": "dna/no-reference-coverage.occurrence.json",
         "context": "dna/context.json",
         "hits": "dna/no-reference-coverage.hits.json"
-      }
-    ]
-  },
-  {
-    "script": "infinite-loop.js",
-    "label": "infinite-loop.js — the execution limits stopping a runaway script",
-    "cases": [
-      {
-        "label": "Runaway loop (expected to fail)",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json",
-        "expect": "error",
-        "timeoutMs": 300
-      }
-    ]
-  },
-  {
-    "script": "sandbox-escape.js",
-    "label": "sandbox-escape.js — Java access is blocked",
-    "cases": [
-      {
-        "label": "Attempted escape (expected to fail)",
-        "occurrence": "occurrence.json",
-        "context": "context.json",
-        "hits": "hits.json",
-        "expect": "error"
       }
     ]
   }
