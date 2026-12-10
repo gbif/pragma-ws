@@ -127,14 +127,41 @@ scripts/run-example.sh path/to/my-script.js '' http://localhost:8080
 | `ScriptControllerTest` | the runtime contract — timeouts, the sandbox, promises, frozen globals — on inline fixtures, so it does not depend on which examples ship |
 | `ExamplesManifestTest` | every case in the manifest runs as it says it will, and no script in the directory is missing from the manifest |
 | `DnaIdentificationExampleTest` | each shipped case still reaches the answer its label claims, on real data |
-| `SelectionRulesTest` | the selection rules themselves — gene priority, the tie window, the identity floors, attribution, the empty cases — one rule per test on the smallest data that shows it |
+| `JavaScriptRuleTest` | boots the service and runs the JavaScript rule suite against it (see below) |
 
-`SelectionRulesTest` is what stops a rule being broken by accident: the examples show the
-behaviour, but only a per-rule test tells you *which* rule you changed. It is a port of the
-node suite in the seq-taxonomy repo, run here through the actual GraalJS sandbox rather
-than a `node:vm` approximation of it. **Add a test there for every new rule before
-implementing it.**
+### The rule tests
+
+`static/test/sequence-resolver.test.mjs` holds the selection rules, one per test on the
+smallest data that shows it: gene priority, the tie window, the identity floors,
+attribution and the empty cases. They are in JavaScript because the thing under test is,
+and because the people who own these rules read JavaScript.
+
+**It is one file, run three ways**, so a page, a build and another repo cannot disagree
+about which rules hold:
+
+| | |
+|---|---|
+| `mvn test` | `JavaScriptRuleTest` boots the service and runs `node static/test/run.mjs` against it; a broken rule fails the build |
+| `tests.html` | lists every rule, runs them in the browser against this service, shows the failing assertion inline |
+| seq-taxonomy | the same file, against a `node:vm` sandbox, with no service needed |
+
+Only `harness.mjs` differs between those — it supplies `test`, `assert`, `fixture` and
+`runScript`. Here `runScript` is a real POST to `/api/scripts/execute`, so the rules are
+exercised through the GraalJS context the service actually builds. `sequence-resolver.test.mjs`
+and `builders.mjs` are mirrored from seq-taxonomy by its `build/build_examples.py`; edit them
+there. `runner.mjs` is a ~90-line test registry and assertion shim, so there is nothing to
+install and no bundler.
+
+Run them by hand against a service on any port:
+
+```bash
+PRAGMA_URL=http://localhost:8080 node src/main/resources/static/test/run.mjs
+```
+
+**Add a test for every new rule before implementing it.**
 
 Use `mvn clean test` after adding or removing an example: Maven copies resources into
 `target/classes` but never deletes them, so a stale copy of a removed script makes
-`ExamplesManifestTest` fail against a directory that no longer exists on disk.
+`ExamplesManifestTest` fail against a directory that no longer exists on disk. It also
+only copies a resource when the source is newer, so a file edited directly in
+`target/classes` is not restored by `process-resources` either.
