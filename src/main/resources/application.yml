@@ -1,5 +1,7 @@
 server:
-  port: 0
+  # The tests bind their own random port via @SpringBootTest(RANDOM_PORT),
+  # so this is only the port a local `mvn spring-boot:run` serves on.
+  port: 8080
 
 spring:
   application:
