@@ -699,6 +699,134 @@ test('the gbifID is echoed so a batched caller can key the result',
   assert.equal(result.gbifID, '1413807517');
 });
 
+// ── Kingdom aliases ──────────────────────────────────────────────────────────
+
+/** A context whose byGene floors differ per kingdom, with an alias table. */
+const kingdomFloors = (byKingdom, map) => ({
+  sequence: {
+    rankFloors: {
+      default: {},
+      byGene: { ITS_region: { default: { species: 99 }, byKingdom } },
+    },
+    kingdomAliases: { map },
+  },
+});
+
+const itsHit = (kingdom, identity) => [hit({
+  sequenceID: 'seq1', identity, targetGene: 'ITS_region', kingdom,
+  family: 'Fidae', genus: 'Aus', species: 'Aus bus',
+})];
+
+const itsSeq = occurrenceWith([{ nucleotideSequenceID: 'seq1', targetGene: 'ITS_region' }]);
+
+test('a per-kingdom floor overrides the gene default for that kingdom alone',
+  "This is the point of nesting byKingdom inside byGene. ITS resolves species in fungi "
+  + "far more reliably than in plants, so one ITS threshold cannot serve both. The gene "
+  + "default here is a strict 99%; Fungi relaxes it to 98, and a 98.5% fungal match keeps "
+  + "its species name while the same match in any other kingdom would not.",
+  async () => {
+  const ctx = kingdomFloors({ Fungi: { species: 98 } }, {});
+  const { result } = await runScript(itsSeq, ctx, itsHit('Fungi', 98.5));
+
+  assert.equal(result.classification.taxonRank, 'species');
+  assert.equal(result.classification.scientificName, 'Aus bus');
+});
+
+test('a kingdom with no block of its own falls back to the gene default',
+  "The byKingdom merge is per rank and most-specific-wins, so an absent kingdom is not "
+  + "an error and not an empty floor set -- it simply inherits. Without this, adding one "
+  + "kingdom override would silently disable the floors for every other kingdom.",
+  async () => {
+  const ctx = kingdomFloors({ Fungi: { species: 98 } }, {});
+  const { result } = await runScript(itsSeq, ctx, itsHit('Plantae', 98.5));
+
+  // 98.5 clears the Fungi floor but not the 99% gene default that Plantae inherits.
+  assert.equal(result.classification.taxonRank, 'genus');
+  assert.equal(result.diagnostics.perSequence[0].cappedFrom.floor, 99);
+});
+
+test('a reference-header kingdom is translated before the block is looked up',
+  "The `kingdom` column carries whatever the source wrote, and the sources disagree: "
+  + "its2_global and UNITE say Viridiplantae for all 366,941 of their plant sequences, "
+  + "PR2 says Archaeplastida, RefSeq says Pseudomonadati. The byKingdom blocks are "
+  + "written in one vocabulary, so without this translation a Plantae block would match "
+  + "nothing in the index and fail silently -- the worst kind of failure, because the "
+  + "floors still apply, just the wrong ones.",
+  async () => {
+  const ctx = kingdomFloors(
+    { Plantae: { species: 99.8 } }, { Viridiplantae: 'Plantae' });
+  const { result } = await runScript(itsSeq, ctx, itsHit('Viridiplantae', 99.5));
+
+  // 99.5 clears the 99% gene default, so only the aliased Plantae floor can cap it.
+  assert.equal(result.classification.taxonRank, 'genus');
+  assert.equal(result.diagnostics.perSequence[0].cappedFrom.floor, 99.8);
+});
+
+test('an unmapped kingdom is left alone rather than forced into one',
+  "PR2's Obazoa spans animals, fungi and protists, so no single kingdom is right for it. "
+  + "An alias table that guessed would apply a confidently wrong floor. Returning the "
+  + "string unchanged means it misses every block and inherits the gene default, which "
+  + "is the honest answer.",
+  async () => {
+  const ctx = kingdomFloors(
+    { Plantae: { species: 99.8 } }, { Viridiplantae: 'Plantae' });
+  const { result } = await runScript(itsSeq, ctx, itsHit('Obazoa', 99.5));
+
+  // Unaliased and unmatched, so the 99% gene default applies and 99.5 clears it.
+  assert.equal(result.classification.taxonRank, 'species');
+});
+
+test('the alias table also selects the gene priority list',
+  "Gene priority is keyed on kingdom too, and had the same defect. A plant record whose "
+  + "best hit says Viridiplantae would miss the Plantae list and fall back to the default "
+  + "one, which leads with COI -- an animal barcode. Both lookups must translate, or "
+  + "fixing the floors would leave the priority quietly wrong.",
+  async () => {
+  const occ = occurrenceWith([
+    { nucleotideSequenceID: 'seqA', targetGene: 'COI' },
+    { nucleotideSequenceID: 'seqB', targetGene: 'rbcL' },
+  ]);
+  const ctx = {
+    sequence: {
+      kingdomAliases: { map: { Viridiplantae: 'Plantae' } },
+      multiSequence: {
+        rule: 'priority-then-demote',
+        genePriority: { default: ['COI'], byKingdom: { Plantae: ['rbcL', 'COI'] } },
+      },
+    },
+  };
+  const hits = [
+    hit({ sequenceID: 'seqA', identity: 100, targetGene: 'coi',
+      kingdom: 'Viridiplantae', genus: 'Aus', species: 'Aus bus' }),
+    hit({ sequenceID: 'seqB', identity: 100, targetGene: 'rbcl',
+      kingdom: 'Viridiplantae', genus: 'Aus', species: 'Aus bus' }),
+  ];
+  const { result } = await runScript(occ, ctx, hits);
+
+  // rbcL leads for plants; without the alias the default list would pick COI.
+  assert.equal(result.diagnostics.taxonGroup, 'Plantae');
+  assert.equal(result.diagnostics.selectedTargetGene, 'rbcL');
+});
+
+test('the shipped alias table only maps onto kingdoms that are used',
+  "A guard on the context rather than the code. An alias pointing at a kingdom no "
+  + "byKingdom block mentions does nothing, and an alias whose key equals its value is "
+  + "noise. Either means the table and the blocks have drifted apart, which is invisible "
+  + "at runtime because a miss just falls through to the default.",
+  async () => {
+  const ctx = fixture('fixtures/context.json');
+  const map = ctx.sequence.kingdomAliases.map;
+  const used = new Set(Object.keys(ctx.sequence.multiSequence.genePriority.byKingdom));
+  for (const gene of Object.values(ctx.sequence.rankFloors.byGene)) {
+    for (const k of Object.keys(gene.byKingdom || {})) used.add(k);
+  }
+
+  for (const [from, to] of Object.entries(map)) {
+    assert.notEqual(from, to, `${from} is aliased to itself`);
+    assert.ok(used.has(to), `${from} is aliased to ${to}, which no byKingdom block uses`);
+  }
+});
+
 // ── Runner compatibility ─────────────────────────────────────────────────────
 
 test('the script stays loadable by the Pragma runner',

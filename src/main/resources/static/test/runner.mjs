@@ -59,6 +59,12 @@ export const assert = {
         message || `expected ${show(expected)}, got ${show(actual)}`, actual, expected);
     }
   },
+  notEqual(actual, expected, message) {
+    if (actual === expected || (Number.isNaN(actual) && Number.isNaN(expected))) {
+      throw new AssertionError(
+        message || `expected something other than ${show(expected)}`, actual, expected);
+    }
+  },
   deepEqual(actual, expected, message) {
     const a = JSON.stringify(actual);
     const b = JSON.stringify(expected);
