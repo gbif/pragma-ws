@@ -18,9 +18,10 @@
 //      using the target genes the publisher asserted. This is the new logic.
 
 // ─── Layer 1: pickBestMatch ──────────────────────────────────────────────────
-// Ported from node-server/pickBestMatch.mjs. The only intended change is that
-// the three tie windows are read from context instead of being module constants,
-// so they can be tuned without editing the script. Any other difference is a bug.
+// Ported from node-server/pickBestMatch.mjs. Two intended changes: the three tie
+// windows are read from context instead of being module constants, so they can be
+// tuned without editing the script, and the five-match cap is gone, so the whole
+// hit set is carried forward. Any other difference is a bug.
 
 const DEFAULTS = {
   // Identity floors per rank. A match may only be asserted at a rank its
@@ -35,33 +36,36 @@ const DEFAULTS = {
   tieIdentityWindow: 0.5,
   tieQcovWindow: 10,
   tieMismatchWindow: 0,
-  topN: 5,
   rankOrder: ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'],
 };
 
 /**
- * Select the top vsearch matches for one query sequence.
+ * Rank every vsearch hit for one query sequence, best first.
  *
  * Matches are ranked by identity, then query coverage. If the hits tied with the
  * best one span more than one species, a synthesized consensus match is prepended
  * naming the deepest rank at which the tied hits agree. The real hits follow it,
  * so the evidence stays available.
+ *
+ * The whole hit set is returned, uncapped. node-server's copy keeps five because
+ * there the list is an HTTP response body; here the hits arrive already bounded
+ * by the batch job's --maxhits, run around 17 per sequence, and are the evidence
+ * the tie rule and the attribution are built from.
  */
 function pickBestMatch(queryId, matches, cfg) {
   const ranked = [...matches].sort((a, b) => (b.identity - a.identity) || (b.qcovs - a.qcovs));
   if (ranked.length === 0) return [];
 
-  const top = ranked.slice(0, cfg.topN);
   const tied = tiedWithBest(ranked, cfg);
   const species = distinct(tied, 'species');
 
   // One species among the tied hits: the identification is as deep as it looks.
-  if (species.size <= 1) return top;
+  if (species.size <= 1) return ranked;
 
   const consensus = consensusOf(tied, cfg.rankOrder);
-  if (!consensus || consensus.rank === 'species') return top;
+  if (!consensus || consensus.rank === 'species') return ranked;
 
-  return [consensusMatch(ranked[0], consensus, tied, species, cfg), ...top.slice(0, cfg.topN - 1)];
+  return [consensusMatch(ranked[0], consensus, tied, species, cfg), ...ranked];
 }
 
 /**

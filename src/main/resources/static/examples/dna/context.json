@@ -5,7 +5,6 @@
     "tieMismatchWindow": 0,
     "tieIdentityWindow": 0.5,
     "tieQcovWindow": 10,
-    "topN": 5,
     "rankOrder": [
       "domain",
       "kingdom",
