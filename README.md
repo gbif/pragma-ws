@@ -74,21 +74,17 @@ Each request gets a fresh GraalJS `Context` built from a shared `Engine`, so no 
 
 ## Examples and tests
 
-Example scripts live in `src/main/resources/static/examples/`, listed in
+Scripts live in `src/main/resources/static/examples/`, listed in
 `examples/examples.json`. Each entry names a script and one or more **cases**, and each
 case names its own `occurrence`, `context` and `hits` — so one script can be shown
-against several inputs. The UI builds its two dropdowns from that manifest: pick a
-script, then pick a case.
+against several inputs. The UI builds its dropdowns from that manifest.
 
-| Script | Shows |
-|---|---|
-| `validate.js` | `run(occurrence, context)` returns quality issues |
-| `normalize.js` | changes the occurrence in place; the last expression is the result |
-| `async.js` | `async function run(...)` with `await` |
-| `sequence-resolver.js` | resolves the lowest agreeing rank from `hits` above identity/coverage thresholds |
-| `dna-identification.js` | the production selection rule, over four cases (see below) |
-| `infinite-loop.js` | the execution limits stopping a runaway script |
-| `sandbox-escape.js` | Java access is blocked |
+This service exists for the DNA classification work, so `dna-identification.js` is the
+only script here. The earlier demonstration examples — `validate.js`, `normalize.js`,
+`async.js`, `sequence-resolver.js`, `infinite-loop.js`, `sandbox-escape.js` — have been
+removed. The runtime behaviour two of them showed is still covered: the timeout and
+sandbox-escape tests live in `ScriptControllerTest` with their scripts inline, where
+they belong, since they test the runtime contract rather than any example.
 
 A case may also carry a `description`, shown under the toolbar, and a `timeoutMs`. A case
 expected to fail declares `"expect": "error"`.
@@ -103,10 +99,16 @@ so they are what the Iceberg table actually holds.
 
 | Case | Result |
 |---|---|
-| Two genes disagree | COI says *Camponotus repens*, 12S says *C. grandidieri* → genus *Camponotus* |
-| One gene | → species *Camponotus repens* |
+| Neither gene reaches species | COI 96.8% and 12S 93.1%, both under their floors → both capped, and they agree at genus *Camponotus* |
+| Clean match | 100% over the whole query, no rival → species *Clupea harengus* |
+| Two species tied on one sequence | *C. harengus* and *C. pallasii* both at 98.5% with two differences each → genus *Clupea* |
+| One gene, below its floor | COI 96.8%, nothing contradicting it → genus *Camponotus* |
 | Gene with no reference coverage | H3, which the index does not cover → `null` with reason `NO_MATCHES` |
-| Two species tied on one sequence | *Clupea harengus* and *C. pallasii* both at 98.5% with two differences each → genus *Clupea* |
+
+A call can land above species for three different reasons, and the diagnostics keep them
+apart: `cappedFrom` (the reference is too far from the query for the rank it carries),
+`tiedReferenceCount` (several references are indistinguishable from each other) and
+`demotedTo` (two genes genuinely contradicted each other).
 
 Run an example against a running server:
 
@@ -118,7 +120,65 @@ scripts/run-example.sh dna-identification.js tie        # or by label substring
 scripts/run-example.sh path/to/my-script.js '' http://localhost:8080
 ```
 
-`mvn test` runs three suites over the REST API: `ScriptControllerTest` (the runtime
-contract), `ExamplesManifestTest` (every case in the manifest runs as it says it will, and
-no example script is missing from the manifest) and `DnaIdentificationExampleTest` (each DNA
-case still reaches the answer its label claims).
+### Before anything: the JDK
+
+**This build needs a JDK between 17 and 21.** GraalJS 23.1.x calls
+`sun.misc.Unsafe.ensureClassInitialized`, which JDK 22 removed, so on a newer JVM the
+script executor cannot be constructed and every test fails at once.
+
+Maven does not necessarily use the JDK your shell reports -- Homebrew's Maven ships its
+own, so `java -version` can say 17 while `mvn -v` says 27. Check `mvn -v`, and if it names
+22 or newer:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)   # macOS
+```
+
+The build enforces this and stops in a couple of seconds with that message, rather than
+letting it surface as a Spring context failure.
+
+`mvn test` runs four suites over the REST API:
+
+| Suite | Covers |
+|---|---|
+| `ScriptControllerTest` | the runtime contract — timeouts, the sandbox, promises, frozen globals — on inline fixtures, so it does not depend on which examples ship |
+| `ExamplesManifestTest` | every case in the manifest runs as it says it will, and no script in the directory is missing from the manifest |
+| `DnaIdentificationExampleTest` | each shipped case still reaches the answer its label claims, on real data |
+| `JavaScriptRuleTest` | boots the service and runs the JavaScript rule suite against it (see below) |
+
+### The rule tests
+
+`static/test/sequence-resolver.test.mjs` holds the selection rules, one per test on the
+smallest data that shows it: gene priority, the tie window, the identity floors,
+attribution and the empty cases. They are in JavaScript because the thing under test is,
+and because the people who own these rules read JavaScript.
+
+**It is one file, run three ways**, so a page, a build and another repo cannot disagree
+about which rules hold:
+
+| | |
+|---|---|
+| `mvn test` | `JavaScriptRuleTest` boots the service and runs `node static/test/run.mjs` against it; a broken rule fails the build |
+| `tests.html` | lists every rule, runs them in the browser against this service, shows the failing assertion inline |
+| seq-taxonomy | the same file, against a `node:vm` sandbox, with no service needed |
+
+Only `harness.mjs` differs between those — it supplies `test`, `assert`, `fixture` and
+`runScript`. Here `runScript` is a real POST to `/api/scripts/execute`, so the rules are
+exercised through the GraalJS context the service actually builds. `sequence-resolver.test.mjs`
+and `builders.mjs` are mirrored from seq-taxonomy by its `build/build_examples.py`; edit them
+there. `runner.mjs` is a ~90-line test registry and assertion shim, so there is nothing to
+install and no bundler.
+
+Run them by hand against a service on any port:
+
+```bash
+PRAGMA_URL=http://localhost:8080 node src/main/resources/static/test/run.mjs
+```
+
+**Add a test for every new rule before implementing it.**
+
+Use `mvn clean test` after adding or removing an example: Maven copies resources into
+`target/classes` but never deletes them, so a stale copy of a removed script makes
+`ExamplesManifestTest` fail against a directory that no longer exists on disk. It also
+only copies a resource when the source is newer, so a file edited directly in
+`target/classes` is not restored by `process-resources` either.

@@ -56,6 +56,42 @@
 
   <build>
     <plugins>
+      <!--
+        GraalJS 23.1.x calls sun.misc.Unsafe.ensureClassInitialized, which JDK 22
+        removed, so ScriptExecutor cannot even be constructed on a newer JVM and
+        every test fails with an unreadable stack trace. Homebrew's Maven brings
+        its own JDK, so this bites whenever JAVA_HOME is unset even on a machine
+        whose `java -version` says 17. Fail at the start of the build instead,
+        naming the fix.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <execution>
+            <id>require-a-jdk-graaljs-can-run-on</id>
+            <goals><goal>enforce</goal></goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[17,22)</version>
+                  <message>
+This build needs a JDK between 17 and 21: GraalJS ${graalvm.version} uses
+sun.misc.Unsafe.ensureClassInitialized, which JDK 22 removed.
+
+Maven is not necessarily using the JDK your shell reports -- Homebrew's Maven
+ships its own. Check with `mvn -v`, and if it names a JDK 22 or newer:
+
+    export JAVA_HOME=$(/usr/libexec/java_home -v 17)   # macOS
+                  </message>
+                </requireJavaVersion>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>

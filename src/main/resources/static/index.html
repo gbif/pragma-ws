@@ -41,6 +41,8 @@
     #status { font-weight: 600; }
     #status.ok { color: var(--ok); } #status.err { color: var(--err); }
     .hint { color: var(--muted); font-size: 12px; padding: 6px 10px; }
+    a.tests { color: var(--accent); font-size: 13px; text-decoration: none; }
+    a.tests:hover { text-decoration: underline; }
     .note { color: var(--muted); font-size: 13px; margin: 0; padding: 10px 16px;
             border-bottom: 1px solid var(--border); background: var(--panel); }
   </style>
@@ -48,9 +50,10 @@
 <body>
 <header>
   <h1>Pragma script runner</h1>
-  <label>Example <select id="example"></select></label>
+  <label id="exampleLabel">Example <select id="example"></select></label>
   <label>Case <select id="case"></select></label>
   <label>Timeout (ms) <input id="timeout" type="number" value="1000" min="1"></label>
+  <a href="tests.html" class="tests">rule tests →</a>
   <button id="run" title="Ctrl/⌘ + Enter">Run</button>
 </header>
 <p id="caseNote" class="note" hidden></p>
@@ -211,6 +214,9 @@
     }
     $('example').replaceChildren(
       ...examples.map((e) => option(e.script, e.label || e.script)));
+    // With a single script the picker is just noise; the case picker is the
+    // one that matters.
+    $('exampleLabel').hidden = examples.length < 2;
     $('example').value = examples[0].script;
     await loadExample(examples[0].script);
   })();

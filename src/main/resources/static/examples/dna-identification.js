@@ -18,9 +18,10 @@
 //      using the target genes the publisher asserted. This is the new logic.
 
 // ─── Layer 1: pickBestMatch ──────────────────────────────────────────────────
-// Ported from node-server/pickBestMatch.mjs. The only intended change is that
-// the three tie windows are read from context instead of being module constants,
-// so they can be tuned without editing the script. Any other difference is a bug.
+// Ported from node-server/pickBestMatch.mjs. Two intended changes: the three tie
+// windows are read from context instead of being module constants, so they can be
+// tuned without editing the script, and the five-match cap is gone, so the whole
+// hit set is carried forward. Any other difference is a bug.
 
 const DEFAULTS = {
   // Identity floors per rank. A match may only be asserted at a rank its
@@ -28,6 +29,12 @@ const DEFAULTS = {
   // the script still runs against a context that predates them, in which case
   // nothing is capped.
   rankFloors: { default: {}, byGene: {} },
+  // Reference-header kingdom string -> the kingdom key the byKingdom blocks are
+  // written in. The `kingdom` column is whatever the source wrote: UNITE and
+  // its2_global say Viridiplantae, PR2 says Archaeplastida, RefSeq says
+  // Pseudomonadati. Without this a byKingdom key like Plantae matches nothing.
+  // Empty here so the script still runs against a context that predates it.
+  kingdomAliases: {},
   // Reference-source metadata, keyed by the hit's `dataset` column. Generated
   // from datasets.yaml by build/build_context.py; empty here so the script still
   // runs against a context that predates it.
@@ -35,33 +42,36 @@ const DEFAULTS = {
   tieIdentityWindow: 0.5,
   tieQcovWindow: 10,
   tieMismatchWindow: 0,
-  topN: 5,
   rankOrder: ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'],
 };
 
 /**
- * Select the top vsearch matches for one query sequence.
+ * Rank every vsearch hit for one query sequence, best first.
  *
  * Matches are ranked by identity, then query coverage. If the hits tied with the
  * best one span more than one species, a synthesized consensus match is prepended
  * naming the deepest rank at which the tied hits agree. The real hits follow it,
  * so the evidence stays available.
+ *
+ * The whole hit set is returned, uncapped. node-server's copy keeps five because
+ * there the list is an HTTP response body; here the hits arrive already bounded
+ * by the batch job's --maxhits, run around 17 per sequence, and are the evidence
+ * the tie rule and the attribution are built from.
  */
 function pickBestMatch(queryId, matches, cfg) {
   const ranked = [...matches].sort((a, b) => (b.identity - a.identity) || (b.qcovs - a.qcovs));
   if (ranked.length === 0) return [];
 
-  const top = ranked.slice(0, cfg.topN);
   const tied = tiedWithBest(ranked, cfg);
   const species = distinct(tied, 'species');
 
   // One species among the tied hits: the identification is as deep as it looks.
-  if (species.size <= 1) return top;
+  if (species.size <= 1) return ranked;
 
   const consensus = consensusOf(tied, cfg.rankOrder);
-  if (!consensus || consensus.rank === 'species') return top;
+  if (!consensus || consensus.rank === 'species') return ranked;
 
-  return [consensusMatch(ranked[0], consensus, tied, species, cfg), ...top.slice(0, cfg.topN - 1)];
+  return [consensusMatch(ranked[0], consensus, tied, species, cfg), ...ranked];
 }
 
 /**
@@ -206,11 +216,13 @@ function usableSequences(occurrence) {
  * Which gene-priority list applies. The group is taken from the kingdom named by
  * any sequence's winning match — reference sources differ in which ranks they
  * fill, so the first one that states a kingdom decides, and the default list is
- * used when none does.
+ * used when none does. The kingdom is translated through kingdomAliases first,
+ * for the same reason the floors are: a hit from its2_global says
+ * Viridiplantae, and an untranslated Plantae list would never be reached.
  */
-function priorityListFor(perSequence, genePriority) {
+function priorityListFor(perSequence, genePriority, kingdomAliases) {
   for (const entry of perSequence) {
-    const kingdom = entry.topMatches[0].kingdom;
+    const kingdom = canonicalKingdom(entry.topMatches[0].kingdom, kingdomAliases);
     if (kingdom && genePriority.byKingdom && genePriority.byKingdom[kingdom]) {
       return { group: kingdom, genes: genePriority.byKingdom[kingdom] };
     }
@@ -230,6 +242,32 @@ function priorityIndex(targetGene, genes) {
 }
 
 /**
+ * The kingdom key to look a byKingdom block up under.
+ *
+ * The `kingdom` column of a hit is the source's own word, not a GBIF kingdom,
+ * and the 26 sources do not agree: UNITE writes Viridiplantae and Metazoa, PR2
+ * writes Archaeplastida and TSAR, RefSeq writes Pseudomonadati, MIDORI and GTDB
+ * leave it empty. The byKingdom blocks are written in one vocabulary, so the
+ * header string is translated here rather than every block carrying every
+ * synonym. Compared case-insensitively, as gene names are.
+ *
+ * The table is `kingdomAliases.map`; the sibling `note` says what is absent from
+ * it and why, and is kept out of the map so it can never be looked up as one.
+ *
+ * An unmapped string is returned unchanged, so an exact match still works and
+ * anything genuinely ambiguous -- PR2's Obazoa spans animals, fungi and
+ * protists -- falls through to the default rather than being forced into a
+ * kingdom it does not belong to.
+ */
+function canonicalKingdom(kingdom, aliases) {
+  const map = aliases && aliases.map;
+  if (!kingdom || !map) return kingdom;
+  const want = String(kingdom).toLowerCase();
+  const key = Object.keys(map).find((k) => k.toLowerCase() === want);
+  return key ? map[key] : kingdom;
+}
+
+/**
  * The identity floors that apply to a match, most specific winning.
  *
  * Gene first, then taxon group within it, because the identity that supports a
@@ -238,14 +276,15 @@ function priorityIndex(targetGene, genes) {
  * identical. Gene names are compared case-insensitively — the occurrence
  * carries the GBIF vocabulary concept while reference headers are lowercased.
  */
-function rankFloorsFor(targetGene, kingdom, rankFloors) {
+function rankFloorsFor(targetGene, kingdom, rankFloors, kingdomAliases) {
   const base = (rankFloors && rankFloors.default) || {};
   const byGene = (rankFloors && rankFloors.byGene) || {};
   const want = targetGene ? String(targetGene).toLowerCase() : null;
   const key = want ? Object.keys(byGene).find((g) => g.toLowerCase() === want) : null;
   if (!key) return base;
   const gene = byGene[key] || {};
-  const group = kingdom && gene.byKingdom && gene.byKingdom[kingdom];
+  const groupKey = canonicalKingdom(kingdom, kingdomAliases);
+  const group = groupKey && gene.byKingdom && gene.byKingdom[groupKey];
   return Object.assign({}, base, gene.default || {}, group || {});
 }
 
@@ -278,7 +317,7 @@ function supportedRank(match, floors, rankOrder) {
  * promote a call.
  */
 function capToSupportedRank(match, targetGene, cfg) {
-  const floors = rankFloorsFor(targetGene, match.kingdom, cfg.rankFloors);
+  const floors = rankFloorsFor(targetGene, match.kingdom, cfg.rankFloors, cfg.kingdomAliases);
   const supported = supportedRank(match, floors, cfg.rankOrder);
   const from = cfg.rankOrder.indexOf(match.taxonRank);
   const to = cfg.rankOrder.indexOf(supported);
@@ -354,7 +393,8 @@ function attributionFor(matches, referenceDatasets) {
  * demotion and lets the highest-priority gene stand alone.
  */
 function compileClassification(perSequence, cfg) {
-  const { group, genes } = priorityListFor(perSequence, cfg.multiSequence.genePriority);
+  const { group, genes } = priorityListFor(
+    perSequence, cfg.multiSequence.genePriority, cfg.kingdomAliases);
 
   const ordered = [...perSequence].sort((a, b) =>
     (priorityIndex(a.targetGene, genes) - priorityIndex(b.targetGene, genes))

@@ -1,11 +1,9 @@
 {
-  "now": "2026-12-09",
   "sequence": {
     "selectorVersion": "pickBestMatch/2026-12-09",
     "tieMismatchWindow": 0,
     "tieIdentityWindow": 0.5,
     "tieQcovWindow": 10,
-    "topN": 5,
     "rankOrder": [
       "domain",
       "kingdom",
@@ -16,6 +14,40 @@
       "genus",
       "species"
     ],
+    "kingdomAliases": {
+      "note": "Reference-header kingdom -> the kingdom the byKingdom blocks are keyed on. The header value is whatever the source wrote, and the 26 sources use at least four vocabularies; without this, a byKingdom key such as Plantae matches nothing in the index. Every key below was taken from the built FASTAs, not guessed. DELIBERATELY ABSENT, because no single kingdom is right: PR2's Obazoa (spans animals, fungi and protists), BOLD's Protista (ambiguous between Protozoa and Chromista), and PR2's Provora, CRuMs and Picozoa (unsettled placement). Those fall through to the gene default, which is the safe answer. Also unkeyable: MIDORI and GTDB leave kingdom empty.",
+      "map": {
+        "Viridiplantae": "Plantae",
+        "Archaeplastida": "Plantae",
+        "Rhodoplantae": "Plantae",
+        "Glaucocystoplantae": "Plantae",
+        "Metazoa": "Animalia",
+        "TSAR": "Chromista",
+        "Stramenopila": "Chromista",
+        "Alveolata": "Chromista",
+        "Rhizaria": "Chromista",
+        "Cryptista": "Chromista",
+        "Haptista": "Chromista",
+        "Amoebozoa": "Protozoa",
+        "Excavata": "Protozoa",
+        "Euglenozoa": "Protozoa",
+        "Heterolobosa": "Protozoa",
+        "Parabasalia": "Protozoa",
+        "Apusozoa": "Protozoa",
+        "Planomonada": "Protozoa",
+        "Choanoflagellozoa": "Protozoa",
+        "Ichthyosporia": "Protozoa",
+        "Nucleariae": "Protozoa",
+        "Pseudomonadati": "Bacteria",
+        "Bacillati": "Bacteria",
+        "Thermotogati": "Bacteria",
+        "Fusobacteriati": "Bacteria",
+        "Methanobacteriati": "Archaea",
+        "Thermoproteati": "Archaea",
+        "Nanobdellati": "Archaea",
+        "Promethearchaeati": "Archaea"
+      }
+    },
     "multiSequence": {
       "rule": "priority-then-demote",
       "genePriority": {
