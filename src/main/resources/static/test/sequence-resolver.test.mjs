@@ -885,3 +885,48 @@ test('a tie consensus carries the ranks the tied references agreed on',
   assert.equal(c.phylum, 'Basidiomycota', 'the consensus rank field is empty');
   assert.equal(c.kingdom, 'Fungi', 'the kingdom the tied references agreed on was dropped');
 });
+
+test('a best hit that states no kingdom falls through to one that does',
+  "The gene-priority list is keyed on kingdom, and the kingdom was read from the best "
+  + "match alone. Sources differ in which ranks they fill -- a MIDORI header states "
+  + "family, genus and species and leaves kingdom empty -- so a fungal sequence whose "
+  + "best reference happens to come from such a source got no group at all, and with it "
+  + "the default gene list, which leads with COI. The function's own contract is that "
+  + "the first reference to STATE a kingdom decides; it was only ever applied across "
+  + "sequences, never across the matches within one.",
+  async () => {
+  const occ = occurrenceWith([{ nucleotideSequenceID: 'seqA', targetGene: 'ITS2' }]);
+  const ctx = { sequence: { multiSequence: { rule: 'priority-then-demote',
+    genePriority: { default: ['COI'], byKingdom: { Fungi: ['ITS2', 'COI'] } } } } };
+  const hits = [
+    // Best, and states no kingdom. Lower-identity second so no tie forms and
+    // topMatches[0] stays this raw match rather than a consensus.
+    hit({ sequenceID: 'seqA', hitRank: 1, identity: 100, targetGene: 'its2',
+          dataset: 'midori2_16s', genus: 'Aus', species: 'Aus bus' }),
+    hit({ sequenceID: 'seqA', hitRank: 2, identity: 97, targetGene: 'its2',
+          dataset: 'unite_its', kingdom: 'Fungi', genus: 'Aus', species: 'Aus bus' }),
+  ];
+  const { result } = await runScript(occ, ctx, hits);
+
+  assert.equal(result.diagnostics.taxonGroup, 'Fungi');
+});
+
+test('a kingdom that is stated is not overridden by a later match',
+  "The fall-through above must trigger on a reference that states NOTHING, never on one "
+  + "whose kingdom simply has no block. PR2's Obazoa spans animals, fungi and protists: "
+  + "it is a real answer, and the honest response is the default list, not a hunt through "
+  + "weaker hits for a kingdom that happens to be configured.",
+  async () => {
+  const occ = occurrenceWith([{ nucleotideSequenceID: 'seqA', targetGene: 'ITS2' }]);
+  const ctx = { sequence: { multiSequence: { rule: 'priority-then-demote',
+    genePriority: { default: ['COI'], byKingdom: { Fungi: ['ITS2', 'COI'] } } } } };
+  const hits = [
+    hit({ sequenceID: 'seqA', hitRank: 1, identity: 100, targetGene: 'its2',
+          kingdom: 'Obazoa', genus: 'Aus', species: 'Aus bus' }),
+    hit({ sequenceID: 'seqA', hitRank: 2, identity: 97, targetGene: 'its2',
+          kingdom: 'Fungi', genus: 'Aus', species: 'Aus bus' }),
+  ];
+  const { result } = await runScript(occ, ctx, hits);
+
+  assert.equal(result.diagnostics.taxonGroup, null);
+});

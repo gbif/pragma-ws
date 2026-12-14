@@ -226,18 +226,31 @@ function usableSequences(occurrence) {
 }
 
 /**
- * Which gene-priority list applies. The group is taken from the kingdom named by
- * any sequence's winning match — reference sources differ in which ranks they
- * fill, so the first one that states a kingdom decides, and the default list is
- * used when none does. The kingdom is translated through kingdomAliases first,
- * for the same reason the floors are: a hit from its2_global says
- * Viridiplantae, and an untranslated Plantae list would never be reached.
+ * Which gene-priority list applies. Reference sources differ in which ranks they
+ * fill — a MIDORI header states family, genus and species and leaves kingdom
+ * empty — so the first reference that STATES a kingdom decides, searching the
+ * matches within a sequence before moving to the next sequence, and the default
+ * list is used when none of them does. The kingdom is translated through
+ * kingdomAliases first, for the same reason the floors are: a hit from
+ * its2_global says Viridiplantae, and an untranslated Plantae list would never
+ * be reached.
+ *
+ * Stating a kingdom that has no list of its own is an answer, not a miss: PR2's
+ * Obazoa spans animals, fungi and protists, and the honest response is the
+ * default list rather than a hunt through weaker hits for a configured kingdom.
+ * So a match that names one ends the search for its sequence either way; only a
+ * match that names nothing falls through.
  */
 function priorityListFor(perSequence, genePriority, kingdomAliases) {
   for (const entry of perSequence) {
-    const kingdom = canonicalKingdom(entry.topMatches[0].kingdom, kingdomAliases);
-    if (kingdom && genePriority.byKingdom && genePriority.byKingdom[kingdom]) {
-      return { group: kingdom, genes: genePriority.byKingdom[kingdom] };
+    for (const match of entry.topMatches) {
+      const stated = typeof match.kingdom === 'string' ? match.kingdom.trim() : match.kingdom;
+      if (!stated) continue;           // this reference states none: ask the next
+      const kingdom = canonicalKingdom(stated, kingdomAliases);
+      if (kingdom && genePriority.byKingdom && genePriority.byKingdom[kingdom]) {
+        return { group: kingdom, genes: genePriority.byKingdom[kingdom] };
+      }
+      break;                           // stated, but unconfigured: leave it alone
     }
   }
   return { group: null, genes: genePriority.default || [] };
