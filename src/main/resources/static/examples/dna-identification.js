@@ -133,12 +133,15 @@ function differences(m) {
  */
 function consensusOf(members, rankOrder) {
   let deepest = null;
+  const agreed = {};                   // every rank down to the consensus
   for (const rank of rankOrder) {
     const values = distinct(members, rank);
-    if (values.size === 1) deepest = { rank, name: [...values][0] };
-    else if (values.size > 1) break;   // size 0 = rank absent everywhere: skip
+    if (values.size === 1) {
+      agreed[rank] = [...values][0];
+      deepest = { rank, name: [...values][0] };
+    } else if (values.size > 1) break; // size 0 = rank absent everywhere: skip
   }
-  return deepest;
+  return deepest && { ...deepest, agreed };
 }
 
 /** Distinct non-empty values of one rank field across matches. */
@@ -159,6 +162,16 @@ function distinct(matches, rank) {
  */
 function consensusMatch(best, consensus, tied, species, cfg) {
   const out = { ...best };
+
+  // Take the ranks above the consensus from what the tied references AGREED on,
+  // not from whichever of them happened to sort first. Sources differ in which
+  // ranks they fill -- a MIDORI header states family, genus and species and
+  // leaves kingdom, phylum, class and order empty -- so inheriting them from
+  // `best` can produce a match that names a phylum in `taxonRank` while its
+  // `phylum` field is empty. Everything downstream reads `match[rank]` and skips
+  // ranks the reference does not state, so such a match loses its rank cap to
+  // `domain` and its gene-priority list to the default one.
+  Object.assign(out, consensus.agreed);
 
   for (const rank of cfg.rankOrder.slice(cfg.rankOrder.indexOf(consensus.rank) + 1)) {
     out[rank] = '';

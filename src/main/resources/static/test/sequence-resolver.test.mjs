@@ -841,3 +841,47 @@ test('the script stays loadable by the Pragma runner',
     'sequence-resolver.js must not use import or export');
   assert.match(SCRIPT_SOURCE, /function run\(occurrence, context, hits\)/);
 });
+
+test('a tie consensus carries the ranks the tied references agreed on',
+  "Found on real data: a fungal ITS2 sequence matched three references at 100% "
+  + "identity and came back as domain Eukaryota. The tie consensus was phylum "
+  + "Basidiomycota, but the synthesized match copied its rank fields from the best "
+  + "hit -- a MIDORI reference, whose headers fill family/genus/species and leave "
+  + "kingdom, phylum, class and order empty. So the match said taxonRank 'phylum', "
+  + "scientificName 'Basidiomycota', and phylum '' at the same time. Everything "
+  + "downstream reads match[rank] and skips ranks the reference does not state, so "
+  + "the rank cap found only domain populated and demoted a 100% call to Eukaryota, "
+  + "and the gene-priority lookup found no kingdom and used the default list instead "
+  + "of the Fungi one. The consensus walk already knows the agreed values at every "
+  + "rank above the consensus; it must write them.",
+  async () => {
+  const hits = [
+    // MIDORI-shaped: no kingdom, no phylum, no class, no order.
+    hit({ hitRank: 1, identity: 100, dataset: 'midori2_16s', targetGene: 'its2',
+          domain: 'Eukaryota',
+          family: 'Cystofilobasidiaceae', genus: 'Curvibasidium',
+          species: 'Curvibasidium cygneicollum' }),
+    // UNITE/RefSeq-shaped: state the full lineage, and disagree from class down,
+    // which is what stops the consensus at phylum.
+    hit({ hitRank: 2, identity: 100, dataset: 'unite_its', targetGene: 'its2',
+          domain: 'Eukaryota', kingdom: 'Fungi', phylum: 'Basidiomycota',
+          clazz: 'Tremellomycetes', order: 'Tremellales',
+          family: 'Trimorphomycetaceae', genus: 'Apiotrichum',
+          species: 'Apiotrichum futronense' }),
+    hit({ hitRank: 3, identity: 100, dataset: 'refseq_its', targetGene: 'its2',
+          domain: 'Eukaryota', kingdom: 'Fungi', phylum: 'Basidiomycota',
+          clazz: 'Cystofilobasidiomycetes', order: 'Cystofilobasidiales',
+          family: 'Mrakiaceae', genus: 'Curvibasidium',
+          species: 'Curvibasidium cygneicollum' }),
+  ];
+  const occurrence = occurrenceWith([{ nucleotideSequenceID: 'seq1', targetGene: 'ITS2' }]);
+  const { result } = await runScript(occurrence, fixture('fixtures/context.json'), hits);
+  const c = result.classification;
+
+  // The two genera differ, so stopping at phylum is correct.
+  assert.equal(c.taxonRank, 'phylum', `expected phylum, got ${c.taxonRank} ${c.scientificName}`);
+  assert.equal(c.scientificName, 'Basidiomycota');
+  // The agreed ranks above the consensus must be present, not inherited empty.
+  assert.equal(c.phylum, 'Basidiomycota', 'the consensus rank field is empty');
+  assert.equal(c.kingdom, 'Fungi', 'the kingdom the tied references agreed on was dropped');
+});
