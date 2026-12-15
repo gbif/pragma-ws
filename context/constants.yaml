@@ -123,6 +123,23 @@ multiSequence:
 
 # Minimum identity to assert a name at each rank. Resolution order is
 # byGene[gene].byKingdom[kingdom] -> byGene[gene].default -> default.
+#
+# A floor may be a number, or the string `never` to forbid the rank outright at
+# any identity -- for a marker that should not make a species call however good
+# the match is. Use `never` rather than an unreachable number such as 101: both
+# cap the call, but the number is published as "below the 101% floor" next to an
+# identity of 100, which reads as weak evidence or as a misconfiguration instead
+# of as a decision somebody made. `never` is published as "species is not
+# asserted for <gene>".
+#
+# Two things `never` does not do. It does not mean "always genus": the cap lands
+# on the deepest rank the REFERENCE states, and 393 references in the index name
+# a species with no genus, so for those the call lands at family. And it is not
+# inherited -- a byKingdom block under the same gene that sets its own numeric
+# species floor overrides it for that kingdom.
+#
+# Any other string is refused rather than guessed at: a typo like `nevr` would
+# otherwise compare false against every identity and act as a silent `never`.
 rankFloors:
   note: >-
     PROVISIONAL -- these values have not been agreed. There is no single
@@ -150,8 +167,15 @@ rankFloors:
     SSU_rRNA_16S_prokaryotic:
       default: {species: 98.7, genus: 95, family: 89}
       byKingdom: {}
+    # 18S makes no species call, at any identity (decided 2026-12-15). It is the
+    # most conserved marker here -- congeners are routinely identical over the
+    # amplicon -- so a perfect match is evidence of the genus and not of the
+    # species. Written as `never` rather than as an unreachable number so the
+    # record says why; see README "a rank a marker is not allowed to assert".
+    # Genus and family stay numeric: this bounds what 18S may claim, it does
+    # not silence the marker.
     SSU_rRNA_18S_eukaryotic:
-      default: {species: 99.5, genus: 97, family: 93}
+      default: {species: never, genus: 97, family: 93}
       byKingdom: {}
     ITS_region:
       default: {species: 98.5, genus: 94, family: 88}

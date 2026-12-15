@@ -143,7 +143,7 @@
         },
         "SSU_rRNA_18S_eukaryotic": {
           "default": {
-            "species": 99.5,
+            "species": "never",
             "genus": 97,
             "family": 93
           },

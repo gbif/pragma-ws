@@ -315,11 +315,30 @@ function rankFloorsFor(targetGene, kingdom, rankFloors, kingdomAliases) {
 }
 
 /**
+ * A floor of `"never"` forbids the rank outright, whatever the identity.
+ *
+ * Some markers should not assert a rank at any identity — a 12S fragment that
+ * matches a reference perfectly still has not distinguished it from its
+ * congeners. That is a policy about the marker, not a threshold the evidence
+ * failed to clear, and writing it as an unreachable number (`species: 101`)
+ * works but publishes the wrong reason: the record then says "below the 101%
+ * floor" next to an identity of 100, which reads as weak evidence or as a
+ * misconfiguration rather than as a decision someone made.
+ */
+const NEVER = 'never';
+
+/**
  * The deepest rank this match's identity actually supports.
  *
  * Ranks the reference does not state are skipped, as everywhere else in this
  * file; a rank with no floor configured counts as supported, so an unconfigured
- * gene changes nothing.
+ * gene changes nothing. A rank floored at `"never"` is skipped too, so the walk
+ * continues to the next rank the reference states.
+ *
+ * Returns null when no stated rank is supported, which leaves the match
+ * uncapped — see capToSupportedRank. Unreachable on real references, since the
+ * ranks above family carry no floors and every source states at least a domain;
+ * flooring every rank at `"never"` would reach it.
  */
 function supportedRank(match, floors, rankOrder) {
   const identity = Number(match.identity);
@@ -328,6 +347,14 @@ function supportedRank(match, floors, rankOrder) {
     if (!match[rank]) continue;
     const floor = floors[rank];
     if (floor === undefined || floor === null) return rank;
+    if (floor === NEVER) continue;
+    // Any other non-number would compare false against every identity and so
+    // act as a silent `never` — a typo that quietly stops a rank from ever
+    // being asserted. Refuse it instead: a config error should be loud.
+    if (typeof floor !== 'number' || !Number.isFinite(floor)) {
+      throw new Error(`rankFloors: the ${rank} floor must be a number or "${NEVER}", got `
+        + `${JSON.stringify(floor)}`);
+    }
     if (Number.isFinite(identity) && identity >= floor) return rank;
   }
   return null;
@@ -482,9 +509,15 @@ function compileClassification(perSequence, cfg) {
   const perSeqRemarks = ordered
     .map((e) => {
       const m = e.topMatches[0];
+      // Say which of the two kinds of cap this was. "below the 101% floor" next
+      // to an identity of 100 is what this wording exists to avoid.
+      const why = !m.cappedFrom || m.cappedFrom.floor === null ? ''
+        : m.cappedFrom.floor === NEVER
+          ? ` (${m.cappedFrom.rank} is not asserted for `
+            + `${e.targetGene || 'this gene'})`
+          : ` (below the ${m.cappedFrom.floor}% floor)`;
       const capped = m.cappedFrom
-        ? `, capped from ${m.cappedFrom.rank} ${m.cappedFrom.name}`
-          + `${m.cappedFrom.floor === null ? '' : ` (below the ${m.cappedFrom.floor}% floor)`}`
+        ? `, capped from ${m.cappedFrom.rank} ${m.cappedFrom.name}${why}`
         : '';
       return `${e.nucleotideSequenceID} (${e.targetGene || 'gene not stated'}): `
         + `${m.scientificName} at ${m.identity}% identity, `
@@ -492,10 +525,17 @@ function compileClassification(perSequence, cfg) {
     })
     .join('; ');
 
-  const cappedCount = ordered.filter((e) => e.topMatches[0].cappedFrom).length;
-  const cappedNote = cappedCount === 0 ? ''
-    : ` ${cappedCount} of ${ordered.length} `
-      + `${cappedCount === 1 ? 'was' : 'were'} capped at the rank its identity supports.`;
+  // The two kinds are counted apart for the same reason they are worded apart:
+  // "capped at the rank its identity supports" is false of a policy cap, where
+  // the identity was never consulted.
+  const cappedAll = ordered.filter((e) => e.topMatches[0].cappedFrom);
+  const byPolicy = cappedAll.filter((e) => e.topMatches[0].cappedFrom.floor === NEVER).length;
+  const byIdentity = cappedAll.length - byPolicy;
+  const of = (n) => `${n} of ${ordered.length} ${n === 1 ? 'was' : 'were'}`;
+  const cappedNote =
+    (byIdentity === 0 ? '' : ` ${of(byIdentity)} capped at the rank its identity supports.`)
+    + (byPolicy === 0 ? '' : ` ${of(byPolicy)} capped at the deepest rank its marker is `
+      + `allowed to assert.`);
 
   // Three different things can put the call above species, and saying which is
   // the point of the remark. A demotion means the sequences genuinely

@@ -83,6 +83,31 @@ export const assert = {
       throw new AssertionError(message || `${show(value)} unexpectedly matches ${regex}`);
     }
   },
+  /**
+   * As node's: takes a promise or a function returning one, and optionally a
+   * RegExp the error's message must match.
+   *
+   * Here this asserts that the script itself refused something -- a bad
+   * context, say. Over HTTP that surfaces as a failed response which runScript
+   * turns back into a thrown Error, so the three harnesses agree on what
+   * "the script refused" looks like.
+   */
+  async rejects(promiseOrFn, regex, message) {
+    let threw = null;
+    try {
+      await (typeof promiseOrFn === 'function' ? promiseOrFn() : promiseOrFn);
+    } catch (e) {
+      threw = e;
+    }
+    if (threw === null) {
+      throw new AssertionError(message || 'expected it to reject, but it resolved');
+    }
+    const text = (threw && threw.message) || String(threw);
+    if (regex && !regex.test(text)) {
+      throw new AssertionError(
+        message || `rejected with ${show(text)}, which does not match ${regex}`);
+    }
+  },
 };
 
 /**

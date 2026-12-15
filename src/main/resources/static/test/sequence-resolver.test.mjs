@@ -581,6 +581,89 @@ test('a match that clears the floor keeps its species call',
   assert.equal(result.classification.scientificName, 'Aus bus');
 });
 
+test('a rank floored at "never" is not asserted at any identity',
+  "Some markers should not assert a rank however good the match is: a 12S fragment that "
+  + "matches a reference perfectly still has not distinguished it from its congeners. "
+  + "That is a policy about the marker, not a threshold the evidence failed, so it is "
+  + "written as `never` rather than as an unreachable number. 100% identity, the best a "
+  + "match can be, and the species call is still cut back.",
+  async () => {
+  const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
+    kingdom: 'Animalia', family: 'Fidae', genus: 'Aus', species: 'Aus bus' })];
+  const { result } = await runScript(oneSequence,
+    floors({ COI: { default: { species: 'never' } } }), hits);
+
+  assert.equal(result.classification.taxonRank, 'genus');
+  assert.equal(result.classification.scientificName, 'Aus');
+  assert.equal(result.classification.species, undefined);
+});
+
+test('a "never" cap says so, instead of reporting an identity it never compared',
+  "The reason is published — classification.remarks is what reaches a record's "
+  + "identificationRemarks — so it has to be the real one. Writing the policy as an "
+  + "unreachable floor works mechanically but puts `below the 101% floor` next to an "
+  + "identity of 100, which reads as weak evidence, or as a misconfiguration, rather "
+  + "than as a decision somebody made. This is the whole point of the sentinel.",
+  async () => {
+  const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
+    kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
+  const { result } = await runScript(oneSequence,
+    floors({ COI: { default: { species: 'never' } } }), hits);
+
+  assert.equal(result.diagnostics.perSequence[0].cappedFrom.floor, 'never');
+  // The occurrence's gene name, the GBIF vocabulary concept, not the reference
+  // header's lowercased `coi` — the published remark should carry the former.
+  assert.match(result.classification.remarks, /species is not asserted for COI/);
+  assert.doesNotMatch(result.classification.remarks, /%\s*floor/);
+  // And it is not described as something the identity decided.
+  assert.match(result.classification.remarks, /capped at the deepest rank its marker is allowed/);
+  assert.doesNotMatch(result.classification.remarks, /capped at the rank its identity supports/);
+});
+
+test('"never" blocks only the rank it is set on, not the ranks above it',
+  "A floor is still only ever a cap. Forbidding species must leave genus assertable on "
+  + "the same evidence, or the setting would be a way to silence a marker rather than to "
+  + "bound what it claims.",
+  async () => {
+  const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
+    kingdom: 'Animalia', family: 'Fidae', genus: 'Aus', species: 'Aus bus' })];
+  const { result } = await runScript(oneSequence,
+    floors({ COI: { default: { species: 'never', genus: 90 } } }), hits);
+
+  assert.equal(result.classification.taxonRank, 'genus');
+  assert.equal(result.classification.genus, 'Aus');
+  assert.equal(result.classification.family, 'Fidae');
+});
+
+test('"never" falls through to the next rank the reference states, not to genus',
+  "Capping is to the deepest rank the REFERENCE names, so `never` on species does not "
+  + "mean 'always genus'. 393 references in the index state a species with no genus — "
+  + "its2_global, mitofish_12s, pr2_18s and boldistilled_coi all contain some — and for "
+  + "those the call lands at family. Asserting a genus the reference never named would "
+  + "be inventing one.",
+  async () => {
+  const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
+    kingdom: 'Animalia', family: 'Fidae', species: 'Aus bus' })];
+  const { result } = await runScript(oneSequence,
+    floors({ COI: { default: { species: 'never' } } }), hits);
+
+  assert.equal(result.classification.taxonRank, 'family');
+  assert.equal(result.classification.scientificName, 'Fidae');
+});
+
+test('a floor that is neither a number nor "never" is refused',
+  "Any other string compares false against every identity, so a typo such as `nevr` "
+  + "would act as a silent `never` and quietly stop a rank from ever being asserted — "
+  + "indistinguishable, in the output, from a marker that genuinely never resolves that "
+  + "deep. A configuration error has to be loud.",
+  async () => {
+  const hits = [hit({ sequenceID: 'seq1', identity: 100, targetGene: 'coi',
+    kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
+  await assert.rejects(
+    () => runScript(oneSequence, floors({ COI: { default: { species: 'nevr' } } }), hits),
+    /must be a number or "never"/);
+});
+
 test('floors are per gene, so the same identity caps one marker and not another',
   "98% identity means very different things in different markers. It is a comfortable "
   + "species-level match in COI and nowhere near one in 18S, which is far more conserved. "
