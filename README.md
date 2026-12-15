@@ -150,7 +150,7 @@ letting it surface as a Spring context failure.
 
 `static/test/sequence-resolver.test.mjs` holds the selection rules, one per test on the
 smallest data that shows it: gene priority, the tie window, the identity floors,
-attribution and the empty cases. They are in JavaScript because the thing under test is,
+the evidence in basedOn and the empty cases. They are in JavaScript because the thing under test is,
 and because the people who own these rules read JavaScript.
 
 **It is one file, run three ways**, so a page, a build and another repo cannot disagree
