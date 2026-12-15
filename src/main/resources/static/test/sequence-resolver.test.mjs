@@ -149,7 +149,7 @@ test('dataset and target gene keep their underscores',
   + "underscores with spaces across every field of the 23-field reference header. That is "
   + "right for taxon names, which really do contain spaces, and wrong for identifiers: it "
   + "turns midori2_12s into midori2 12s and breaks the join to the reference-source "
-  + "metadata that attribution depends on.",
+  + "metadata that basedOn depends on.",
   async () => {
   const [, , hits] = real();
   const s12 = hits.find((h) => h.nucleotideSequenceID === S12_SEQ && h.target);
@@ -391,20 +391,54 @@ test('without the Pacific congener the same sequence resolves to species',
   assert.equal(result.classification.species, 'Clupea harengus');
 });
 
-// ── Attribution and match statistics ─────────────────────────────────────────
+// ── basedOn: the evidence, and match statistics ──────────────────────────────
 
-test('the classification carries the identity and coverage of the selected hit',
+test('the evidence travels with the classification, hit by hit',
   "A consumer needs to know how strong the evidence was, not only what it concluded. "
   + "Identity and query coverage travel with the classification even when the call was "
   + "demoted, so a genus call resting on a 96.8% match can be distinguished from one "
-  + "resting on a 99.9% match.",
+  + "resting on a 99.9% match. They sit on each basedOn entry rather than at the root "
+  + "of the classification, because this call rests on two hits from two databases and "
+  + "one pair of numbers at the root could only ever describe one of them.",
   async () => {
   const { result } = await runScript(...real());
 
-  assert.equal(result.classification.identity, 96.8);
-  assert.equal(result.classification.qcovs, 100);
+  assert.equal(result.classification.identity, undefined);
+  assert.equal(result.classification.qcovs, undefined);
+
+  const { basedOn } = result.classification;
+  assert.equal(basedOn[0].hit.identity, 96.8);
+  assert.equal(basedOn[0].hit.qcovs, 100);
+  // The second gene's evidence is no longer lost: it was what forced the demotion.
+  assert.equal(basedOn.length, 2);
+  assert.ok(typeof basedOn[1].hit.identity === 'number');
   // Demoted to genus, but still reporting the evidence the call rests on.
   assert.equal(result.classification.taxonRank, 'genus');
+});
+
+test('a basedOn entry carries the whole hit, not a summary of it',
+  "The point of basedOn over the old attribution list is that the reference row itself "
+  + "is there: the accession a curator would look up, the alignment columns, and the "
+  + "atomised reference taxonomy. The hit is nested under its own key rather than "
+  + "spread over the source fields because the two collide — targetGene on the source "
+  + "is the gene the whole database covers, on the hit the gene of that one record.",
+  async () => {
+  const { result } = await runScript(...real());
+  const entry = result.classification.basedOn[0];
+
+  // The source side: the attribution, unchanged.
+  assert.equal(entry.dataset, 'boldistilled_coi');
+  assert.equal(entry.shortName, 'boldistilled');
+
+  // The hit side: the reference record, whole.
+  assert.ok(entry.hit.accessionNumber);
+  assert.ok(entry.hit.scientificName);
+  assert.equal(entry.hit.dataset, 'boldistilled_coi');
+  assert.ok(typeof entry.hit.alnLen === 'number');
+  // Which of the occurrence's sequences this evidence came from.
+  assert.equal(entry.hit.nucleotideSequenceID,
+    result.diagnostics.perSequence.find((p) => p.dataset === 'boldistilled_coi')
+      .nucleotideSequenceID);
 });
 
 // The script runs in a vm realm, so arrays it returns are never reference-equal
@@ -412,32 +446,32 @@ test('the classification carries the identity and coverage of the selected hit',
 // local array before comparing.
 const fields = (list, key) => [...list].map((entry) => entry[key]);
 
-test('attribution is a list naming every source the call rests on',
-  "Attribution is always a list, usually of one. Here the genus call rests on both the "
+test('basedOn is a list naming every source the call rests on',
+  "basedOn is always a list, usually of one. Here the genus call rests on both the "
   + "COI and the 12S evidence, which come from different reference databases, so a single "
   + "field would have credited only whichever marker won the priority sort. This also "
   + "pins the join key: the dataset column on a hit reads boldistilled_coi while the "
-  + "source is named boldistilled in datasets.yaml, so keying attribution on the short "
+  + "source is named boldistilled in datasets.yaml, so keying the attribution on the short "
   + "name would silently match nothing.",
   async () => {
   const { result } = await runScript(...real());
-  const { attribution } = result.classification;
+  const { basedOn } = result.classification;
 
   // COI and 12S disagreed, so the genus call rests on both of them and a
   // single field would have credited only BOLD.
-  assert.equal(attribution.length, 2);
-  assert.deepEqual(fields(attribution, 'dataset'), ['boldistilled_coi', 'midori2_12s']);
+  assert.equal(basedOn.length, 2);
+  assert.deepEqual(fields(basedOn, 'dataset'), ['boldistilled_coi', 'midori2_12s']);
 
   // The hit's dataset column is boldistilled_coi; the source's short_name in
   // datasets.yaml is boldistilled. Keying on short_name would not have joined.
-  assert.equal(attribution[0].shortName, 'boldistilled');
-  assert.equal(attribution[0].version, 'rolling');
-  assert.match(attribution[0].citation, /BOLD/);
+  assert.equal(basedOn[0].shortName, 'boldistilled');
+  assert.equal(basedOn[0].version, 'rolling');
+  assert.match(basedOn[0].citation, /BOLD/);
 });
 
 test('a call resting on one source still gets a list, of one',
   "The shape of the field never varies with the number of sources. A consumer forced to "
-  + "check whether attribution is a string or an array will eventually get it wrong, so "
+  + "check whether basedOn is an object or an array will eventually get it wrong, so "
   + "the single-source case is still a one-element list.",
   async () => {
   const { result } = await runScript(
@@ -447,34 +481,38 @@ test('a call resting on one source still gets a list, of one',
 
   // 96.8% COI, under the 97% floor, so genus — but on one source either way.
   assert.equal(result.classification.taxonRank, 'genus');
-  assert.deepEqual(fields(result.classification.attribution, 'dataset'), ['boldistilled_coi']);
+  assert.deepEqual(fields(result.classification.basedOn, 'dataset'), ['boldistilled_coi']);
 });
 
 test('a dataset the context does not know still reports its raw name',
   "The reference-source metadata in the context is a snapshot of datasets.yaml and will "
-  + "go stale against a rebuilt index. When it does, attribution loses detail such as the "
-  + "version and the citation, but it never disappears: the raw dataset name from the hit "
-  + "is still reported, so the provenance chain is degraded rather than silently broken.",
+  + "go stale against a rebuilt index. When it does, basedOn loses detail such as the "
+  + "version and the citation, but it never disappears: the raw dataset name and the hit "
+  + "itself are still reported, so the provenance chain is degraded rather than silently "
+  + "broken.",
   async () => {
   const hits = [hit({ sequenceID: 'seq1', dataset: 'some_new_db',
     kingdom: 'Animalia', genus: 'Aus', species: 'Aus bus' })];
   const { result } = await runScript(oneSequence, fixture('fixtures/context.json'), hits);
 
   // A context that has gone stale against a rebuilt index loses detail, not
-  // the attribution itself. Compared field by field rather than with
-  // deepEqual: the script runs in a vm realm, so its plain objects are never
-  // reference-equal to this realm's Object prototype.
-  const { attribution } = result.classification;
-  assert.equal(attribution.length, 1);
-  assert.equal(attribution[0].dataset, 'some_new_db');
-  assert.deepEqual(Object.keys(attribution[0]), ['dataset']);
+  // the entry itself. Compared field by field rather than with deepEqual: the
+  // script runs in a vm realm, so its plain objects are never reference-equal
+  // to this realm's Object prototype.
+  const { basedOn } = result.classification;
+  assert.equal(basedOn.length, 1);
+  assert.equal(basedOn[0].dataset, 'some_new_db');
+  // Nothing from the context, but the hit is unaffected -- it came from the
+  // index, not from the snapshot that went stale.
+  assert.deepEqual(Object.keys(basedOn[0]), ['dataset', 'hit']);
+  assert.equal(basedOn[0].hit.species, 'Aus bus');
 });
 
 test('a tie within one source is credited once, not once per reference',
-  "Attribution is deduplicated by source, not by reference. The herring tie is two "
-  + "references that both come from MIDORI, so MIDORI is credited once. Without this, a "
-  + "nineteen-species flatfish tie would produce a citation list with the same database "
-  + "repeated dozens of times.",
+  "basedOn is deduplicated by source, not by reference, and keeps that source's best "
+  + "hit. The herring tie is two references that both come from MIDORI, so MIDORI is "
+  + "credited once. Without this, a nineteen-species flatfish tie would carry dozens of "
+  + "near-identical rows from the same database into every occurrence that hit it.",
   async () => {
   const { result } = await runScript(
     fixture('fixtures/species-tie.occurrence.json'),
@@ -483,9 +521,12 @@ test('a tie within one source is credited once, not once per reference',
 
   // Two tied references, both from MIDORI, so one entry.
   assert.equal(result.classification.taxonRank, 'genus');
-  assert.equal(result.classification.identity, 98.5);
-  assert.equal(result.classification.attribution.length, 1);
-  assert.equal(result.classification.attribution[0].shortName, 'midori2');
+  assert.equal(result.classification.basedOn.length, 1);
+  assert.equal(result.classification.basedOn[0].shortName, 'midori2');
+  // The source's best hit, not the synthesized consensus match -- that one
+  // names a genus no database holds a record for.
+  assert.equal(result.classification.basedOn[0].hit.identity, 98.5);
+  assert.equal(result.classification.basedOn[0].hit.taxonRank, 'species');
 });
 
 test('a tie spanning two databases credits both',
@@ -502,7 +543,7 @@ test('a tie spanning two databases credits both',
   const { result } = await runScript(oneSequence, fixture('fixtures/context.json'), hits);
 
   assert.equal(result.classification.taxonRank, 'genus');
-  assert.deepEqual(fields(result.classification.attribution, 'shortName'),
+  assert.deepEqual(fields(result.classification.basedOn, 'shortName'),
     ['midori2', 'mitofish']);
 });
 

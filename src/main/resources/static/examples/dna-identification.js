@@ -56,7 +56,7 @@ const DEFAULTS = {
  * The whole hit set is returned, uncapped. node-server's copy keeps five because
  * there the list is an HTTP response body; here the hits arrive already bounded
  * by the batch job's --maxhits, run around 17 per sequence, and are the evidence
- * the tie rule and the attribution are built from.
+ * the tie rule and basedOn are built from.
  */
 function pickBestMatch(queryId, matches, cfg) {
   const ranked = [...matches].sort((a, b) => (b.identity - a.identity) || (b.qcovs - a.qcovs));
@@ -383,7 +383,18 @@ function contributingMatches(entries, cfg) {
 }
 
 /**
- * The reference sources behind those matches, best first, each named once.
+ * The evidence the identification rests on, best first, one entry per source.
+ *
+ * Each entry names a reference source — the attribution fields the context
+ * carries for it — and, under `hit`, the whole matching row from that source:
+ * identity, coverage, the alignment columns, the accession and the atomised
+ * reference taxonomy. That is why the classification itself carries no
+ * identity or coverage field: a single pair of numbers at the root described
+ * one of these hits and left the rest unaccounted for.
+ *
+ * The hit is nested rather than spread because the two sides collide on
+ * `targetGene`: on the source it is the gene the whole database covers, on the
+ * hit the gene of that one record.
  *
  * Always a list. It holds one entry for the ordinary case — one sequence, one
  * source — and more when the call rests on several, which is the case a single
@@ -394,16 +405,22 @@ function contributingMatches(entries, cfg) {
  * FASTA header. That is NOT always the source's short_name in datasets.yaml:
  * `boldistilled` writes `boldistilled_coi`, `mitofish` writes `mitofish_12s`,
  * and 7 of the 26 sources differ this way. An unrecognised dataset still
- * reports its raw name, so a context that has gone stale against a rebuilt
- * index degrades to less detail rather than to silence.
+ * reports its raw name and its hit, so a context that has gone stale against a
+ * rebuilt index degrades to less detail rather than to silence.
+ *
+ * One entry per source, not per reference: the matches arrive best first, so
+ * the hit kept for a source is its best one. A nineteen-species flatfish tie
+ * would otherwise carry dozens of near-identical rows from the same database
+ * into every occurrence that hit it; the losing members of the tie are already
+ * counted in `tiedReferenceCount` and present in full in the hits table.
  */
-function attributionFor(matches, referenceDatasets) {
+function basedOnFor(matches, referenceDatasets) {
   const byDataset = new Map();
   for (const m of matches) {
     const dataset = m && m.dataset;
     if (!dataset || byDataset.has(dataset)) continue;
     const source = referenceDatasets && referenceDatasets[dataset];
-    byDataset.set(dataset, source ? Object.assign({ dataset }, source) : { dataset });
+    byDataset.set(dataset, Object.assign({ dataset }, source || {}, { hit: m }));
   }
   return [...byDataset.values()];
 }
@@ -447,11 +464,6 @@ function compileClassification(perSequence, cfg) {
     if (rank !== 'domain' && best[rank]) cls[rank] = best[rank];
   }
 
-  // The hit the identification rests on. When the call was demoted, `best` is
-  // the synthesized consensus match, which carries the best real hit's identity,
-  // coverage and source — so these describe the evidence either way.
-  cls.identity = best.identity ?? null;
-  cls.qcovs = best.qcovs ?? null;
   // Credit what the call actually rests on: every sequence that agrees with
   // the rank finally asserted. That is all of them when they forced a demotion
   // and all of them when they simply agreed — two genes concurring at genus
@@ -463,7 +475,9 @@ function compileClassification(perSequence, cfg) {
       : m.scientificName === cls.scientificName;
   });
   const contributors = agreeing.length > 0 ? agreeing : [winner];
-  cls.attribution = attributionFor(contributingMatches(contributors, cfg), cfg.referenceDatasets);
+  // Real hits only — never the synthesized consensus match, which is a name
+  // and not something any database holds.
+  cls.basedOn = basedOnFor(contributingMatches(contributors, cfg), cfg.referenceDatasets);
 
   const perSeqRemarks = ordered
     .map((e) => {

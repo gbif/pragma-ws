@@ -95,7 +95,7 @@ class DnaIdentificationExampleTest {
     // a call the evidence does support.
     assertThat(c.get("taxonRank").asText()).isEqualTo("species");
     assertThat(c.get("scientificName").asText()).isEqualTo("Clupea harengus");
-    assertThat(c.get("identity").asDouble()).isEqualTo(100.0);
+    assertThat(c.at("/basedOn/0/hit/identity").asDouble()).isEqualTo(100.0);
     assertThat(out.at("/diagnostics/perSequence/0/cappedFrom").isNull()).isTrue();
   }
 
@@ -130,19 +130,25 @@ class DnaIdentificationExampleTest {
   void theClassificationCarriesItsEvidenceAndItsSource() throws IOException {
     JsonNode c = resolve("multigene").get("classification");
 
-    assertThat(c.get("identity").asDouble()).isEqualTo(96.8);
-    assertThat(c.get("qcovs").asDouble()).isEqualTo(100.0);
-
-    // Attribution is always a list. Here the genus call rests on both genes,
-    // so both sources are credited; a single field would have named only BOLD.
-    assertThat(c.get("attribution")).hasSize(2);
-    assertThat(c.at("/attribution/0/dataset").asText()).isEqualTo("boldistilled_coi");
-    assertThat(c.at("/attribution/1/dataset").asText()).isEqualTo("midori2_12s");
+    // basedOn is always a list. Here the genus call rests on both genes, so
+    // both sources are credited; a single field would have named only BOLD.
+    assertThat(c.get("basedOn")).hasSize(2);
+    assertThat(c.at("/basedOn/0/dataset").asText()).isEqualTo("boldistilled_coi");
+    assertThat(c.at("/basedOn/1/dataset").asText()).isEqualTo("midori2_12s");
 
     // Keyed on the hit's dataset column, which is not the source's short_name
     // in datasets.yaml -- 7 of the 26 sources differ.
-    assertThat(c.at("/attribution/0/shortName").asText()).isEqualTo("boldistilled");
-    assertThat(c.at("/attribution/0/citation").asText()).contains("BOLD");
+    assertThat(c.at("/basedOn/0/shortName").asText()).isEqualTo("boldistilled");
+    assertThat(c.at("/basedOn/0/citation").asText()).contains("BOLD");
+
+    // The evidence itself, per source -- there is no identity at the root of
+    // the classification, because this call rests on two hits and one number
+    // there could only ever have described one of them.
+    assertThat(c.has("identity")).isFalse();
+    assertThat(c.has("qcovs")).isFalse();
+    assertThat(c.at("/basedOn/0/hit/identity").asDouble()).isEqualTo(96.8);
+    assertThat(c.at("/basedOn/0/hit/qcov").asDouble()).isEqualTo(100.0);
+    assertThat(c.at("/basedOn/0/hit/accessionNumber").asText()).isNotEmpty();
   }
 
   @Test
