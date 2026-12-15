@@ -110,6 +110,62 @@ apart: `cappedFrom` (the reference is too far from the query for the rank it car
 `tiedReferenceCount` (several references are indistinguishable from each other) and
 `demotedTo` (two genes genuinely contradicted each other).
 
+#### The context, and why `datasets.yaml` here is an example
+
+The context has two halves with different owners, so it is built rather than edited:
+
+```
+context/constants.yaml  +  context/datasets.yaml  ->  examples/dna/context.json
+      (authored)              (a copy -- see below)        (generated)
+```
+
+```bash
+python3 context/build_context.py            # regenerate
+python3 context/build_context.py --check    # write nothing; fail if out of date
+```
+
+`constants.yaml` is the authored half: tie windows, identity floors per gene, gene
+priority per kingdom, `rankOrder`, `selectorVersion`. Every number in it is a decision
+someone has to defend, which is why it is a file people edit and `context.json` is not.
+
+**`context/datasets.yaml` is a copy, and it is an example.** The authoritative file is
+`datasets.yaml` in [gbif/sequence-annotation-db-build](https://github.com/gbif/sequence-annotation-db-build),
+which is what actually builds the reference index; the copy here exists only to generate
+the `referenceDatasets` half, and it describes **one build** of that index.
+
+**It has to follow whatever UDB is deployed.** A hit carries a `dataset` field —
+`midori2_12s`, `boldistilled_coi` — written into the reference FASTA header by that
+source's converter. The script does not interpret it: it looks the value up in
+`referenceDatasets` to enrich the identification with that source's version, taxonomic
+scope and citation. That lookup is the whole of attribution, and it is a string join
+against a file that is maintained somewhere else.
+
+So the failure is quiet. A `dataset` with no entry does not error — the attribution
+degrades to `{ "dataset": "<raw name>" }` with no citation, no version and no scope. A
+copy describing a different build than the one the batch job searched against therefore
+does not break: it publishes identifications that cannot be traced to a source. Add a
+source upstream and this copy needs its entry; bump a source's version and this copy must
+carry the new one, or every identification it supports is attributed to the wrong version
+of it.
+
+`ContextAttributionTest` is what notices: every `dataset` named by a shipped hits fixture
+must resolve to an entry carrying a version, target gene and citation. It does not
+re-derive the context — that is `build_context.py --check`, which needs Python — so the
+guarantee holds in `mvn test` alone.
+
+One detail worth knowing before touching the map: it is keyed on `dataset_name`, the
+*output* name the converter writes into headers, not on `short_name`, which names the
+source directory. The two differ for 7 of the 26 sources — and all three sources the
+fixtures name (`midori2_12s`, `mitofish_12s`, `boldistilled_coi`) are among those 7, so
+keying on `short_name` would lose attribution for every example that ships. `short_name`
+is carried as a field instead.
+
+Where `datasets.yaml` should ultimately live, and how a deployed UDB is pinned to the
+config revision that built it, is open:
+[gbif/sequence-annotation-db-build#4](https://github.com/gbif/sequence-annotation-db-build/issues/4).
+Until that is settled the copy is kept in step by hand, and its header records the
+revision it came from.
+
 Run an example against a running server:
 
 ```bash
@@ -137,13 +193,14 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)   # macOS
 The build enforces this and stops in a couple of seconds with that message, rather than
 letting it surface as a Spring context failure.
 
-`mvn test` runs four suites over the REST API:
+`mvn test` runs five suites over the REST API:
 
 | Suite | Covers |
 |---|---|
 | `ScriptControllerTest` | the runtime contract — timeouts, the sandbox, promises, frozen globals — on inline fixtures, so it does not depend on which examples ship |
 | `ExamplesManifestTest` | every case in the manifest runs as it says it will, and no script in the directory is missing from the manifest |
 | `DnaIdentificationExampleTest` | each shipped case still reaches the answer its label claims, on real data |
+| `ContextAttributionTest` | every reference source the hits name can be attributed — i.e. `context/datasets.yaml` has not fallen behind the deployed UDB |
 | `JavaScriptRuleTest` | boots the service and runs the JavaScript rule suite against it (see below) |
 
 ### The rule tests
