@@ -140,8 +140,10 @@ source's converter. The script does not interpret it: it looks the value up in
 scope and citation. That lookup is the whole of attribution, and it is a string join
 against a file that is maintained somewhere else.
 
-So the failure is quiet. A `dataset` with no entry does not error — the attribution
-degrades to `{ "dataset": "<raw name>" }` with no citation, no version and no scope. A
+So the failure is quiet. A `dataset` with no entry does not error — the `basedOn` entry
+degrades to `{ "dataset": "<raw name>", "hit": { … } }` with no citation, no version and
+no scope. The hit is never what goes missing, so the identification still shows its
+evidence and loses only the ability to say where that evidence came from. A
 copy describing a different build than the one the batch job searched against therefore
 does not break: it publishes identifications that cannot be traced to a source. Add a
 source upstream and this copy needs its entry; bump a source's version and this copy must

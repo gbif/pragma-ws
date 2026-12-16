@@ -135,6 +135,65 @@ test('the empty ranks of either reference source do not collapse the consensus',
   assert.equal(result.classification.taxonRank, 'genus');
 });
 
+test('every rank the selected reference states reaches the output, domain included',
+  "The output used to skip `domain` while cfg.rankOrder included it, so the rank was "
+  + "read for the consensus walk and the floors and then dropped on the way out. The "
+  + "reference here states all eight, and all eight must come through: the output field "
+  + "list is cfg.rankOrder, not a literal, so a rank added to the reference header needs "
+  + "no second edit here.",
+  async () => {
+  const occ = occurrenceWith([{ nucleotideSequenceID: 's1', sequence: 'ACGT', targetGene: 'COI' }]);
+  const hits = [hit({
+    sequenceID: 's1', identity: 100, domain: 'Eukaryota', kingdom: 'Animalia',
+    phylum: 'Chordata', clazz: 'Actinopteri', order: 'Clupeiformes',
+    family: 'Clupeidae', genus: 'Clupea', species: 'Clupea harengus',
+  })];
+  const { result } = await runScript(occ, fixture('fixtures/context.json'), hits);
+  assert.deepEqual(
+    ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species']
+      .filter((r) => r in result.classification),
+    ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species']
+  );
+  assert.equal(result.classification.domain, 'Eukaryota');
+});
+
+test('a classification always carries the rank it asserts',
+  "What the missing domain actually broke, and the reason to guard it rather than just "
+  + "the field. Two sequences whose best hits sit in different kingdoms -- a fungus and "
+  + "an animal, the ordinary multi-marker eDNA case -- demote to their common domain, so "
+  + "taxonRank becomes 'domain'. While the output dropped that field the object named a "
+  + "rank it then refused to carry, and classification[classification.taxonRank] was "
+  + "undefined for any consumer reading it generically.",
+  async () => {
+  const occ = occurrenceWith([
+    { nucleotideSequenceID: 's1', sequence: 'ACGT', targetGene: 'COI' },
+    { nucleotideSequenceID: 's2', sequence: 'ACGT', targetGene: 'COI' },
+  ]);
+  const hits = [
+    hit({ sequenceID: 's1', domain: 'Eukaryota', kingdom: 'Fungi', phylum: 'Basidiomycota',
+      family: 'F1', genus: 'G1', species: 'G1 s1' }),
+    hit({ sequenceID: 's2', domain: 'Eukaryota', kingdom: 'Animalia', phylum: 'Chordata',
+      family: 'F2', genus: 'G2', species: 'G2 s2' }),
+  ];
+  const { result } = await runScript(occ, fixture('fixtures/context.json'), hits);
+  const cls = result.classification;
+  assert.equal(cls.taxonRank, 'domain');
+  assert.equal(cls.scientificName, 'Eukaryota');
+  assert.equal(cls[cls.taxonRank], 'Eukaryota');
+});
+
+test('a rank the reference does not state is still absent, not empty',
+  "The other half of letting every stated rank through: it must not invent the ones the "
+  + "source left out. BOLD states kingdom down to species and no domain, and the real "
+  + "fixture's winning hit is a BOLD one -- so `domain` is legitimately missing there, "
+  + "and must be missing as an absent key rather than as an empty string, which "
+  + "`rank in cls` would report as a stated rank.",
+  async () => {
+  const { result } = await runScript(...real());
+  assert.equal('domain' in result.classification, false);
+  assert.equal(result.classification.kingdom, 'Animalia');
+});
+
 test('the occurrence is left carrying the classification',
   "The runner contract. Of the three arguments only the occurrence is mutable; context "
   + "and hits arrive deep-frozen. A caller can therefore read the answer either from the "

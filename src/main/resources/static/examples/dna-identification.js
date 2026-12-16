@@ -486,9 +486,18 @@ function compileClassification(perSequence, cfg) {
     }
   }
 
+  // Every rank the selected reference states, `domain` included. The list is
+  // cfg.rankOrder rather than a literal, so a rank added to the reference
+  // header reaches the output by adding it there and nowhere else -- `domain`
+  // was omitted here for no recorded reason, which left a classification able
+  // to report `taxonRank: "domain"` while carrying no domain field.
+  //
+  // Ranks BELOW the asserted one are already empty by this point: a tie
+  // demotion and an identity cap both clear them, so this loop skips them
+  // without needing to know which happened.
   const cls = { scientificName: best.scientificName, taxonRank: best.taxonRank };
   for (const rank of cfg.rankOrder) {
-    if (rank !== 'domain' && best[rank]) cls[rank] = best[rank];
+    if (best[rank]) cls[rank] = best[rank];
   }
 
   // Credit what the call actually rests on: every sequence that agrees with
